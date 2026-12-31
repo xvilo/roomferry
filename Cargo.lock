@@ -4951,11 +4951,13 @@ dependencies = [
  "gpui_platform",
  "keyring",
  "log",
+ "raw-window-handle",
  "roomcast-audio",
  "roomcast-sonos",
  "serde",
  "serde_json",
  "tray-icon",
+ "windows 0.62.2",
 ]
 
 [[package]]

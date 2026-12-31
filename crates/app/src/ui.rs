@@ -73,6 +73,11 @@ pub async fn open_popup(
         });
         match task.await {
             Ok(handle) => {
+                #[cfg(windows)]
+                if let Ok(Some(hwnd)) = handle.update(cx, |_, window, _| win32_handle(window)) {
+                    // Outside of `update`: moving calls back into GPUI.
+                    settle_on_primary(hwnd);
+                }
                 let _ = cx.update(|cx| {
                     cx.activate(true);
                     handle.update(cx, |_, window, _| window.activate_window())
@@ -83,6 +88,43 @@ pub async fn open_popup(
         }
     }
     Err(last_error.expect("at least one window kind"))
+}
+
+#[cfg(windows)]
+fn win32_handle(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Windows creates a window on the monitor of its choice. If that one is scaled
+/// differently from the primary monitor, GPUI's placement moves the window across
+/// and Windows rescales the size, which already was right. So move it over while it
+/// is hidden; GPUI then places and shows it without a change of scale.
+#[cfg(windows)]
+fn settle_on_primary(hwnd: isize) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos},
+    };
+    // The primary monitor's origin is always 0, 0.
+    // SAFETY: a plain call on a window this thread just created.
+    let moved = unsafe {
+        SetWindowPos(
+            HWND(hwnd as _),
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if let Err(e) = moved {
+        log::warn!("could not position the window: {e}");
+    }
 }
 
 /// Window kinds to try, best first.
@@ -135,6 +177,8 @@ fn window_options(kind: WindowKind, cx: &App) -> WindowOptions {
         display_id: display.map(|d| d.id()),
         window_background: WindowBackgroundAppearance::Opaque,
         kind,
+        // Shown by `open_popup` once it is on the right monitor.
+        show: !cfg!(windows),
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
