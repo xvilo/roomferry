@@ -52,21 +52,28 @@ impl VirtualDevice {
     pub const SUPPORT: Support = Support::BuiltIn;
 
     pub fn create() -> anyhow::Result<Self> {
-        // Left over from a crash, or set up permanently by the user.
+        let sink_name = format!("sink_name={SINK}");
+        let rate = format!("rate={RATE}");
+        let args = [
+            "module-null-sink",
+            &sink_name,
+            "sink_properties=device.description=Roomcast",
+            &rate,
+            "channels=2",
+        ];
         if pactl(&["list", "short", "sinks"])?
             .lines()
             .any(|l| l.split('\t').nth(1) == Some(SINK))
         {
-            return Ok(Self { module: None });
+            // Adopt a sink that a killed run left behind, but not one the user set up.
+            let module = pactl(&["list", "short", "modules"])?
+                .lines()
+                .filter_map(|l| l.split_once('\t'))
+                .find(|(_, module)| module.split_whitespace().collect::<Vec<_>>() == args)
+                .map(|(id, _)| id.to_owned());
+            return Ok(Self { module });
         }
-        let module = pactl(&[
-            "load-module",
-            "module-null-sink",
-            &format!("sink_name={SINK}"),
-            "sink_properties=device.description=Roomcast",
-            &format!("rate={RATE}"),
-            "channels=2",
-        ])?;
+        let module = pactl(&[&["load-module"], &args[..]].concat())?;
         Ok(Self {
             module: Some(module.trim().to_owned()),
         })

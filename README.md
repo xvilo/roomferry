@@ -28,6 +28,9 @@ Allow incoming connections on TCP port 47810 if your firewall asks: speakers fet
 audio from this computer. Sonos buffers live streams, so expect a delay of a second or
 more. That is fine for music but not for video or games.
 
+Starting Roomcast again opens the pop-up of the running one. That helps on desktops
+without a tray, such as GNOME without the AppIndicator extension.
+
 ## Build
 
 Rust is pinned in `rust-toolchain.toml`.
