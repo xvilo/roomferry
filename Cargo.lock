@@ -4956,7 +4956,9 @@ dependencies = [
  "roomferry-sonos",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tray-icon",
+ "ureq",
  "windows 0.62.2",
  "winresource",
 ]

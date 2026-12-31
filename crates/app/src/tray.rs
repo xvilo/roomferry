@@ -3,20 +3,26 @@ use std::sync::Arc;
 use gpui::App;
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use crate::engine::{Connection, Snapshot, Streaming};
+use crate::{
+    engine::{Connection, Snapshot, Streaming},
+    update,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum TrayAction {
     Toggle,
     Open,
+    CheckForUpdate,
+    ToggleAutoUpdate,
     Quit,
 }
 
 pub struct Tray {
     icon: TrayIcon,
+    auto_update: CheckMenuItem,
     shown: Option<(u32, String)>,
 }
 
@@ -26,13 +32,27 @@ impl Tray {
         let menu = Menu::new();
         let open = MenuItem::new("Open RoomFerry", true, None);
         let quit = MenuItem::new("Quit", true, None);
-        menu.append_items(&[&open, &quit])?;
-        let quit_id = quit.id().clone();
+        let check = MenuItem::new("Check for updates", true, None);
+        let auto_update = CheckMenuItem::new("Update automatically", true, true, None);
+        menu.append(&open)?;
+        if update::supported() {
+            let line = PredefinedMenuItem::separator;
+            menu.append_items(&[&line(), &check, &auto_update, &line()])?;
+        }
+        menu.append(&quit)?;
+        let (quit_id, check_id, auto_id) = (
+            quit.id().clone(),
+            check.id().clone(),
+            auto_update.id().clone(),
+        );
         let from_menu = actions.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let quit = event.id == quit_id;
-            let _ = from_menu.try_send(if quit {
+            let _ = from_menu.try_send(if event.id == quit_id {
                 TrayAction::Quit
+            } else if event.id == check_id {
+                TrayAction::CheckForUpdate
+            } else if event.id == auto_id {
+                TrayAction::ToggleAutoUpdate
             } else {
                 TrayAction::Open
             });
@@ -53,10 +73,17 @@ impl Tray {
             .with_tooltip("RoomFerry")
             .with_icon(draw(IDLE)?)
             .build()?;
-        Ok(Self { icon, shown: None })
+        Ok(Self {
+            icon,
+            auto_update,
+            shown: None,
+        })
     }
 
     pub fn update(&mut self, state: &Snapshot) {
+        if self.auto_update.is_checked() != state.auto_update {
+            self.auto_update.set_checked(state.auto_update);
+        }
         let (color, status) = match (&state.streaming, &state.connection) {
             (Streaming::Live, _) => (LIVE, "Streaming to Sonos"),
             (Streaming::Connecting, _) => (LIVE, "Connecting to Sonos"),

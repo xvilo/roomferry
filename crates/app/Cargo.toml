@@ -20,6 +20,8 @@ roomferry-audio = { path = "../audio" }
 roomferry-sonos = { path = "../sonos" }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+ureq = { version = "3", features = ["json"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

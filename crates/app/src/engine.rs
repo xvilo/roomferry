@@ -15,11 +15,14 @@ use roomferry_sonos::{
 use crate::{
     config::{Config, secrets},
     login::CallbackListener,
+    update::{self, Ready, Version},
 };
 
 const TITLE: &str = "RoomFerry";
 /// How long players get to open the stream before we call it a problem.
 const GRACE: Duration = Duration::from_secs(8);
+/// How long the app must be unused before it updates by itself.
+const IDLE: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 pub enum Command {
@@ -55,6 +58,13 @@ pub enum Command {
     CancelSignIn,
     SignOut,
     DismissNotice,
+    PopupOpen(bool),
+    ToggleAutoUpdate,
+    CheckForUpdate,
+    UpdateChecked(Result<Option<Ready>, String>),
+    InstallUpdate,
+    /// The installer gave up without closing this app.
+    UpdateFailed(String),
     Shutdown(Sender<()>),
 }
 
@@ -93,6 +103,18 @@ pub enum Streaming {
     Live,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Update {
+    #[default]
+    None,
+    /// Because the user asked; automatic checks are silent.
+    Checking,
+    UpToDate,
+    /// Downloaded and verified.
+    Ready(String),
+    Installing,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub connection: Connection,
@@ -108,6 +130,8 @@ pub struct Snapshot {
     pub level: f32,
     pub login: Login,
     pub notice: Option<String>,
+    pub update: Update,
+    pub auto_update: bool,
     /// Set once when a page should be opened in the browser.
     pub open_url: Option<String>,
 }
@@ -180,6 +204,11 @@ struct Worker {
     live: Option<Live>,
     next_poll: Instant,
     next_local_try: Instant,
+    update: Option<Ready>,
+    checking_update: bool,
+    next_update_check: Instant,
+    popup_open: bool,
+    last_used: Instant,
 }
 
 impl Worker {
@@ -194,6 +223,7 @@ impl Worker {
             Config::default()
         });
         state.mute_here = config.mute_here;
+        state.auto_update = config.auto_update;
         Self {
             commands,
             shared,
@@ -209,6 +239,12 @@ impl Worker {
             live: None,
             next_poll: Instant::now(),
             next_local_try: Instant::now(),
+            update: None,
+            checking_update: false,
+            // Not right away: at sign-in the network may still be starting.
+            next_update_check: Instant::now() + Duration::from_secs(10),
+            popup_open: false,
+            last_used: Instant::now(),
         }
     }
 
@@ -251,6 +287,7 @@ impl Worker {
                 self.poll();
             }
             self.watch_stream();
+            self.watch_update();
         }
     }
 
@@ -357,6 +394,37 @@ impl Worker {
             Command::DismissNotice => {
                 self.state.notice = None;
                 Ok(())
+            }
+            Command::PopupOpen(open) => {
+                self.popup_open = open;
+                self.last_used = Instant::now();
+                if !open && self.state.update == Update::UpToDate {
+                    self.state.update = Update::None;
+                }
+                Ok(())
+            }
+            Command::ToggleAutoUpdate => {
+                let on = !self.config.auto_update;
+                self.config.auto_update = on;
+                self.state.auto_update = on;
+                Config::update(|c| c.auto_update = on);
+                Ok(())
+            }
+            Command::CheckForUpdate => {
+                if self.state.update != Update::Installing {
+                    self.state.update = Update::Checking;
+                }
+                self.check_for_update();
+                Ok(())
+            }
+            Command::UpdateChecked(result) => self.update_checked(result),
+            Command::InstallUpdate => {
+                self.install_update(true);
+                Ok(())
+            }
+            Command::UpdateFailed(e) => {
+                self.show_ready_update();
+                Err(format!("Update not installed: {e}"))
             }
             Command::Shutdown(_) => unreachable!("handled by the loop"),
         };
@@ -694,6 +762,94 @@ impl Worker {
                 self.state.notice = Some(text(e));
             }
         }
+    }
+
+    // Updates
+
+    fn watch_update(&mut self) {
+        if !self.config.auto_update || !update::supported() {
+            return;
+        }
+        if Instant::now() >= self.next_update_check {
+            self.check_for_update();
+        }
+        let unused = self.live.is_none()
+            && self.login.is_none()
+            && !self.popup_open
+            && self.last_used.elapsed() > IDLE;
+        let version = self.update.as_ref().map(|u| u.version.to_string());
+        if unused
+            && matches!(self.state.update, Update::Ready(_))
+            && self.config.update_tried != version
+        {
+            self.config.update_tried = version.clone();
+            Config::update(|c| c.update_tried = version);
+            self.install_update(false);
+        }
+    }
+
+    /// Newer than both this app and an update that is already waiting.
+    fn check_for_update(&mut self) {
+        self.next_update_check = Instant::now() + Duration::from_secs(24 * 3600);
+        if self.checking_update || self.state.update == Update::Installing {
+            return;
+        }
+        self.checking_update = true;
+        let known = self.update.as_ref().map(|u| u.version);
+        let than = known.unwrap_or_else(Version::current);
+        let commands = self.commands.clone();
+        std::thread::spawn(move || {
+            let _ = commands.send(Command::UpdateChecked(update::fetch(than).map_err(text)));
+        });
+    }
+
+    fn update_checked(&mut self, result: Result<Option<Ready>, String>) -> Result<(), String> {
+        self.checking_update = false;
+        if self.state.update == Update::Installing {
+            return Ok(());
+        }
+        // Only a check the user asked for reports that there is nothing new, or why it failed.
+        let asked = self.state.update == Update::Checking;
+        let failed = match result {
+            Ok(Some(ready)) => {
+                self.update = Some(ready);
+                None
+            }
+            Ok(None) => None,
+            Err(e) => {
+                self.next_update_check = Instant::now() + Duration::from_secs(3600);
+                log::warn!("update check: {e}");
+                Some(format!("Could not check for updates: {e}"))
+            }
+        };
+        self.show_ready_update();
+        match failed {
+            Some(e) if asked => return Err(e),
+            None if asked && self.update.is_none() => self.state.update = Update::UpToDate,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn show_ready_update(&mut self) {
+        self.state.update = match &self.update {
+            Some(ready) => Update::Ready(ready.version.to_string()),
+            None => Update::None,
+        };
+    }
+
+    fn install_update(&mut self, show: bool) {
+        let Some(ready) = self.update.clone() else {
+            return;
+        };
+        self.state.update = Update::Installing;
+        // The installer asks this app to quit, so this thread has to stay responsive.
+        let commands = self.commands.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = ready.install(show) {
+                let _ = commands.send(Command::UpdateFailed(text(e)));
+            }
+        });
     }
 
     // Sign-in

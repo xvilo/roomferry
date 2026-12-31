@@ -8,6 +8,15 @@
    release with the installer and its checksum.
 4. Download the installer from the draft, try it, and publish the draft.
 
+Publishing is what sends the update to everyone: installed copies pick it up within a day
+or so. They ignore drafts, pre-releases and tags without a release, and only look at the
+release GitHub marks as **latest**. Keep the installer's name, `RoomFerry-<version>-setup.exe`,
+because the app reads the version from it.
+
+A release can't be recalled from computers that already installed it. To undo one, publish a
+higher version. Anyone who can publish releases here can run code on users' computers, so
+protect the GitHub account with two-factor authentication.
+
 Running the workflow by hand from the **Actions** tab builds the installer without
 making a release.
 

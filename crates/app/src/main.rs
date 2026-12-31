@@ -7,6 +7,7 @@ mod login;
 mod single_instance;
 mod tray;
 mod ui;
+mod update;
 
 use std::{
     cell::RefCell,
@@ -107,6 +108,16 @@ fn main() {
                             cx.update(|cx| cx.quit());
                             return;
                         }
+                        TrayAction::ToggleAutoUpdate => {
+                            let engine = &shell.borrow().engine;
+                            engine.send(engine::Command::ToggleAutoUpdate);
+                        }
+                        TrayAction::CheckForUpdate => {
+                            // The pop-up shows the outcome.
+                            toggle(&shell, &state, true, cx).await;
+                            let engine = &shell.borrow().engine;
+                            engine.send(engine::Command::CheckForUpdate);
+                        }
                         TrayAction::Toggle | TrayAction::Open => {
                             toggle(&shell, &state, matches!(action, TrayAction::Open), cx).await;
                         }
@@ -147,10 +158,15 @@ async fn toggle(
         let mut shell = on_close.borrow_mut();
         shell.popup = None;
         shell.closed_at = Some(Instant::now());
+        shell.engine.send(engine::Command::PopupOpen(false));
     })
     .await;
     match opened {
-        Ok(handle) => shell.borrow_mut().popup = Some(handle),
+        Ok(handle) => {
+            let mut shell = shell.borrow_mut();
+            shell.popup = Some(handle);
+            shell.engine.send(engine::Command::PopupOpen(true));
+        }
         Err(e) => log::error!("could not open the window: {e}"),
     }
 }

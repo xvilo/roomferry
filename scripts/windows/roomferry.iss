@@ -42,12 +42,24 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\roomferry.exe"; Description: "Open RoomFerry"; Flags: nowait postinstall skipifsilent
+; The app updates itself by running this installer silently with /RELAUNCH=<argument>.
+Filename: "{app}\roomferry.exe"; Parameters: "{param:RELAUNCH}"; Flags: nowait; Check: Relaunch
+
+[UninstallDelete]
+; Downloaded updates.
+Type: filesandordirs; Name: "{localappdata}\roomferry\update"
+Type: dirifempty; Name: "{localappdata}\roomferry"
 
 [UninstallRun]
 ; Let it stop Sonos and unmute the computer instead of being killed.
 Filename: "{app}\roomferry.exe"; Parameters: "--quit"; RunOnceId: "Quit"
 
 [Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH}') <> '';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;

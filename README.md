@@ -58,6 +58,18 @@ through a Microsoft hardware developer account.
 Allow incoming connections on TCP port 47810 if your firewall asks: speakers fetch the
 audio from this computer.
 
+## Updates
+
+The installed Windows app asks GitHub once a day whether a newer release is published. It
+downloads the installer, compares it with the checksum GitHub lists, and installs it once
+you haven't used RoomFerry for a minute and nothing is streaming. **Restart to update** in
+the pop-up does it right away.
+
+Right-click the tray icon to check now or to turn off **Update automatically**. Copies that
+you built yourself don't update.
+
+## Good to know
+
 Starting RoomFerry again opens the pop-up of the running one. That helps on desktops
 without a tray, such as GNOME without the AppIndicator extension.
 
@@ -83,7 +95,8 @@ cargo run -p roomferry-sonos --example mock_sonos --features mock
 
 This runs a fake household and prints a `ROOMFERRY_PLAYERS=…` value; start RoomFerry
 with that variable set. `MOCK_LOCKED=1` makes it demand a sign-in, and
-`ROOMFERRY_KEEP_OPEN=1` keeps the pop-up open.
+`ROOMFERRY_KEEP_OPEN=1` keeps the pop-up open. `ROOMFERRY_UPDATE_URL` makes an installed
+copy look for updates at another address, which answers like GitHub's `releases/latest`.
 
 ```
 cargo test --workspace                 # no hardware needed
@@ -107,7 +120,7 @@ cargo run -p roomferry-audio --example loopback
 
 `roomferry/config.json` in the user configuration folder. `players` lists speaker
 addresses for networks that block discovery. `buffer_ms` adds buffering if playback
-stutters. `sonos` holds [sign-in credentials](docs/sonos-login.md).
+stutters. `auto_update` turns automatic updates on or off. `sonos` holds [sign-in credentials](docs/sonos-login.md).
 
 ## Licence
 

@@ -16,6 +16,10 @@ pub struct Config {
     pub players: Vec<String>,
     /// Silence sent before the audio. Raise it if playback stutters; it adds delay.
     pub buffer_ms: u64,
+    /// Look for new versions and install them while nothing is streaming.
+    pub auto_update: bool,
+    /// Version last installed without asking, so a failing update isn't repeated forever.
+    pub update_tried: Option<String>,
     pub sonos: ClientConfig,
 }
 
@@ -27,6 +31,8 @@ impl Default for Config {
             mute_here: true,
             players: Vec::new(),
             buffer_ms: 300,
+            auto_update: true,
+            update_tried: None,
             sonos: ClientConfig::default(),
         }
     }

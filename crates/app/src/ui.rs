@@ -12,7 +12,8 @@ use roomferry_sonos::{Group, PlayState};
 
 use crate::{
     config,
-    engine::{Command, Connection, Engine, Login, Snapshot, Streaming, Via},
+    engine::{Command, Connection, Engine, Login, Snapshot, Streaming, Update, Via},
+    update::Version,
 };
 
 const WIDTH: Pixels = px(348.);
@@ -322,6 +323,40 @@ impl Popup {
                 icon_button("dismiss", "close", theme)
                     .on_click(cx.listener(|this, _, _, _| this.send(Command::DismissNotice))),
             )
+    }
+
+    fn update_row(
+        &self,
+        update: &Update,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let text = match update {
+            Update::None => return None,
+            Update::Checking => "Checking for updates…".into(),
+            Update::UpToDate => format!("You have the latest version, {}.", Version::current()),
+            Update::Ready(version) => format!("Version {version} is ready."),
+            Update::Installing => "Updating. RoomFerry restarts in a moment…".into(),
+        };
+        let row = div()
+            .mx_3()
+            .mb_2()
+            .p_2()
+            .pl_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .text_xs()
+            .child(div().flex_1().min_w_0().child(text));
+        Some(row.when(matches!(update, Update::Ready(_)), |d| {
+            d.child(
+                button("update", "Restart to update", true, theme)
+                    .on_click(cx.listener(|this, _, _, _| this.send(Command::InstallUpdate))),
+            )
+        }))
     }
 
     fn group_card(
@@ -968,6 +1003,7 @@ impl Render for Popup {
             .when_some(state.notice.as_ref(), |d, notice| {
                 d.child(self.notice(notice, &theme, cx))
             })
+            .children(self.update_row(&state.update, &theme, cx))
             .child(
                 div()
                     .id("groups")
