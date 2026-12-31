@@ -1,21 +1,20 @@
-# Pushing a tag such as v0.1.0 builds the Windows installer and drafts a release.
+# Pushing a tag such as v0.1.0 builds for Windows, macOS and Linux and drafts a release.
 # Nobody sees the draft until you publish it. See docs/releasing.md.
 name: Release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch: # builds the installer and a Mac test app without making a release
+  workflow_dispatch: # builds and tests everything without making a release
 
 permissions:
   contents: read
-
-env:
-  CARGO_TARGET_DIR: C:\t
 
 jobs:
   windows:
     runs-on: windows-latest
     environment: release
+    env:
+      CARGO_TARGET_DIR: C:\t
     permissions:
       contents: read
       id-token: write # lets Azure recognise this workflow, so no password is stored
@@ -80,57 +79,56 @@ jobs:
             if ($signature.Status -ne 'Valid') { throw "$($file.Name) is not signed" }
           }
 
-      - name: Write checksums
-        shell: pwsh
-        run: |
-          $lines = Get-ChildItem dist\release\*.exe | ForEach-Object {
-            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          }
-          [IO.File]::WriteAllText("$PWD\dist\release\SHA256SUMS.txt", ($lines -join "`n") + "`n")
-          $lines
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: package-windows
           path: dist/release/*
           if-no-files-found: error
 
-  # Not part of a release yet: the app isn't signed by Apple.
+  # Not signed by Apple yet, so macOS asks before it opens a downloaded copy.
   macos:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     env:
-      CARGO_TARGET_DIR: target
+      TARGETS: aarch64-apple-darwin x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: rustup target add $TARGETS
+      - run: cargo test --workspace --locked
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: cargo about generate --locked -m crates/app/Cargo.toml -c about.toml --target aarch64-apple-darwin --target x86_64-apple-darwin -o licenses.html about.hbs
       - run: scripts/macos/bundle.sh
         env:
-          TARGETS: aarch64-apple-darwin x86_64-apple-darwin
+          LICENSES: licenses.html
       - name: Pack
         run: |
-          lipo -archs dist/RoomFerry.app/Contents/MacOS/roomferry
-          codesign --verify --deep --strict dist/RoomFerry.app
+          app=dist/RoomFerry.app
+          lipo "$app/Contents/MacOS/roomferry" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
           mkdir -p dist/mac
-          ditto -c -k --keepParent dist/RoomFerry.app dist/mac/RoomFerry-mac-test.zip
+          ditto -c -k --keepParent "$app" "dist/mac/RoomFerry-$version-macos.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: macos
-          path: dist/mac/RoomFerry-mac-test.zip
+          name: package-macos
+          path: dist/mac/*
+          if-no-files-found: error
       - name: Install the driver and play a tone through it
         timeout-minutes: 10
         run: |
+          # As the app does it, from a copy that is marked as downloaded.
+          cp -R dist/RoomFerry.app/Contents/Resources/RoomFerry.driver "$RUNNER_TEMP/"
+          xattr -rw com.apple.quarantine "0083;00000000;Safari;" "$RUNNER_TEMP/RoomFerry.driver"
           hal=/Library/Audio/Plug-Ins/HAL
           sudo mkdir -p $hal
-          sudo cp -R dist/RoomFerry.app/Contents/Resources/RoomFerry.driver $hal/
+          sudo cp -R "$RUNNER_TEMP/RoomFerry.driver" $hal/
           sudo chown -R root:wheel $hal/RoomFerry.driver
           sudo killall coreaudiod
           sleep 5
           system_profiler SPAudioDataType
-          cargo run --release -p roomferry-audio --example loopback
+          cargo run --release --locked -p roomferry-audio --example loopback
       - name: Open the app
-        if: always()
         timeout-minutes: 3
         run: |
           mkdir -p dist/check
@@ -146,14 +144,66 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: macos-check
+          name: check-macos
           path: dist/check
-      - name: Driver messages
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev
+      - run: cargo test --workspace --locked
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: cargo about generate --locked -m crates/app/Cargo.toml -c about.toml --target x86_64-unknown-linux-gnu -o licenses.html about.hbs
+      - name: Build on an old distribution
+        run: |
+          docker run --rm -v "$PWD:/src" -v "$HOME/.cargo:/root/.cargo" -v "$HOME/.rustup:/root/.rustup" \
+            -e CARGO_TARGET_DIR=/src/target/portable -e LICENSES=licenses.html \
+            -e PATH=/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            ubuntu:20.04 /src/scripts/linux/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-linux
+          path: dist/linux/*
+          if-no-files-found: error
+
+  # Only when started by hand, so a distribution's servers can't hold up a release.
+  distributions:
+    needs: linux
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-20.04, image: "ubuntu:20.04", mode: no-window }
+          - { name: ubuntu-22.04, image: "ubuntu:22.04", mode: opengl }
+          - { name: ubuntu-24.04, image: "ubuntu:24.04" }
+          - { name: debian-12, image: "debian:12", mode: opengl }
+          - { name: debian-13, image: "debian:13" }
+          - { name: fedora, image: "fedora:latest" }
+          - { name: arch, image: "archlinux:latest" }
+          - { name: opensuse, image: "opensuse/tumbleweed:latest" }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-linux
+          path: package
+      - timeout-minutes: 10
+        run: docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} sh -c 'scripts/linux/smoke.sh package/*.tar.gz check ${{ matrix.mode }}'
+      - uses: actions/upload-artifact@v7
         if: always()
-        run: log show --last 15m --style compact --predicate 'process CONTAINS "coreaudiod" OR process CONTAINS "AudioServerDriver"' | grep -i roomferry | tail -30 || true
+        with:
+          name: check-${{ matrix.name }}
+          path: check
 
   draft:
-    needs: windows
+    needs: [windows, macos, linux]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -161,8 +211,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: windows
+          pattern: package-*
+          merge-multiple: true
           path: release
+      - name: Write checksums
+        run: |
+          cd release
+          sha256sum -- * | tee ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
       - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes release/*
         env:
           GH_TOKEN: ${{ github.token }}

@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key><string>roomferry</string>
+	<key>CFBundleIconFile</key><string>roomferry</string>
 	<key>CFBundleIdentifier</key><string>app.roomferry.desktop</string>
 	<key>CFBundleName</key><string>RoomFerry</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
