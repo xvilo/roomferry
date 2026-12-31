@@ -4,7 +4,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch: # builds the installer without making a release
+  workflow_dispatch: # builds the installer and a Mac test app without making a release
 
 permissions:
   contents: read
@@ -93,6 +93,64 @@ jobs:
           name: windows
           path: dist/release/*
           if-no-files-found: error
+
+  # Not part of a release yet: the app isn't signed by Apple.
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    env:
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: scripts/macos/bundle.sh
+        env:
+          TARGETS: aarch64-apple-darwin x86_64-apple-darwin
+      - name: Pack
+        run: |
+          lipo -archs dist/RoomFerry.app/Contents/MacOS/roomferry
+          codesign --verify --deep --strict dist/RoomFerry.app
+          mkdir -p dist/mac
+          ditto -c -k --keepParent dist/RoomFerry.app dist/mac/RoomFerry-mac-test.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/mac/RoomFerry-mac-test.zip
+      - name: Install the driver and play a tone through it
+        timeout-minutes: 10
+        run: |
+          hal=/Library/Audio/Plug-Ins/HAL
+          sudo mkdir -p $hal
+          sudo cp -R dist/RoomFerry.app/Contents/Resources/RoomFerry.driver $hal/
+          sudo chown -R root:wheel $hal/RoomFerry.driver
+          sudo killall coreaudiod
+          sleep 5
+          system_profiler SPAudioDataType
+          cargo run --release -p roomferry-audio --example loopback
+      - name: Open the app
+        if: always()
+        timeout-minutes: 3
+        run: |
+          mkdir -p dist/check
+          RUST_LOG=info dist/RoomFerry.app/Contents/MacOS/roomferry > dist/check/log.txt 2>&1 &
+          app=$!
+          sleep 12
+          screencapture -x dist/check/screen.png || true
+          cat dist/check/log.txt
+          kill -0 $app
+          dist/RoomFerry.app/Contents/MacOS/roomferry --quit
+          sleep 3
+          ! kill -0 $app 2>/dev/null
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-check
+          path: dist/check
+      - name: Driver messages
+        if: always()
+        run: log show --last 15m --style compact --predicate 'process CONTAINS "coreaudiod" OR process CONTAINS "AudioServerDriver"' | grep -i roomferry | tail -30 || true
 
   draft:
     needs: windows
