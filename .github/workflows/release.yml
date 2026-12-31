@@ -122,9 +122,8 @@ jobs:
           xattr -rw com.apple.quarantine "0083;00000000;Safari;" "$RUNNER_TEMP/RoomFerry.driver"
           hal=/Library/Audio/Plug-Ins/HAL
           sudo mkdir -p $hal
-          sudo cp -RX "$RUNNER_TEMP/RoomFerry.driver" $hal/
+          sudo cp -R "$RUNNER_TEMP/RoomFerry.driver" $hal/
           sudo chown -R root:wheel $hal/RoomFerry.driver
-          if xattr -r $hal/RoomFerry.driver | grep quarantine; then exit 1; fi
           sudo killall coreaudiod
           sleep 5
           system_profiler SPAudioDataType

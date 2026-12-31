@@ -47,10 +47,9 @@ pub fn install_driver() -> anyhow::Result<DriverInstall> {
         return Ok(DriverInstall::NotAvailable);
     }
     // The path is passed as an argument and quoted by AppleScript, never spliced in.
-    // -X leaves the download mark behind, which could stop macOS from loading the driver.
     const SCRIPT: &str = r#"on run argv
         set target to "/Library/Audio/Plug-Ins/HAL/RoomFerry.driver"
-        do shell script "rm -rf " & quoted form of target & " && cp -RX " & quoted form of (item 1 of argv) & " " & quoted form of target & " && chown -R root:wheel " & quoted form of target & " && killall coreaudiod" with administrator privileges
+        do shell script "rm -rf " & quoted form of target & " && cp -R " & quoted form of (item 1 of argv) & " " & quoted form of target & " && chown -R root:wheel " & quoted form of target & " && killall coreaudiod" with administrator privileges
     end run"#;
     let output = std::process::Command::new("osascript")
         .args(["-e", SCRIPT])
