@@ -1,0 +1,24 @@
+[package]
+name = "roomcast-sonos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom.workspace = true
+if-addrs = "0.13"
+log.workspace = true
+roxmltree = "0.20"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq = { version = "3", features = ["json"] }
+env_logger = { version = "0.11", optional = true }
+
+[features]
+mock = ["dep:env_logger"]
+
+[[example]]
+name = "mock_sonos"
+required-features = ["mock"]
