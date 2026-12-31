@@ -7,8 +7,8 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, relative, rgb,
     size, svg,
 };
-use roomcast_audio::{CAN_MUTE, Kind, Support, VirtualDevice};
-use roomcast_sonos::{Group, PlayState};
+use roomferry_audio::{CAN_MUTE, Kind, Support, VirtualDevice};
+use roomferry_sonos::{Group, PlayState};
 
 use crate::{
     config,
@@ -136,7 +136,7 @@ fn window_kinds() -> Vec<WindowKind> {
         // and falls back to a plain window.
         return vec![
             WindowKind::LayerShell(LayerShellOptions {
-                namespace: "roomcast".into(),
+                namespace: "roomferry".into(),
                 layer: Layer::Top,
                 anchor: Anchor::TOP | Anchor::RIGHT,
                 margin: Some((MARGIN, MARGIN, px(0.), px(0.))),
@@ -182,7 +182,7 @@ fn window_options(kind: WindowKind, cx: &App) -> WindowOptions {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        app_id: Some("roomcast".into()),
+        app_id: Some("roomferry".into()),
         ..Default::default()
     }
 }
@@ -209,7 +209,7 @@ impl Popup {
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
         // For screenshots and UI work.
-        if std::env::var_os("ROOMCAST_KEEP_OPEN").is_none() {
+        if std::env::var_os("ROOMFERRY_KEEP_OPEN").is_none() {
             let mut was_active = false;
             cx.observe_window_activation(window, move |_, window, _| {
                 if window.is_window_active() {
@@ -276,7 +276,7 @@ impl Popup {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Roomcast"),
+                            .child("RoomFerry"),
                     )
                     .child(
                         div()
@@ -626,7 +626,7 @@ impl Popup {
             ),
             Connection::LoginRequired => (
                 "Sign in to Sonos",
-                "Your system doesn't allow local control, so Roomcast needs your Sonos account."
+                "Your system doesn't allow local control, so RoomFerry needs your Sonos account."
                     .into(),
             ),
             Connection::Failed(e) => ("Can't connect to Sonos", e.clone()),

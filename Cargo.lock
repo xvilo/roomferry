@@ -4939,7 +4939,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "roomcast"
+name = "roomferry"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4952,8 +4952,8 @@ dependencies = [
  "keyring",
  "log",
  "raw-window-handle",
- "roomcast-audio",
- "roomcast-sonos",
+ "roomferry-audio",
+ "roomferry-sonos",
  "serde",
  "serde_json",
  "tray-icon",
@@ -4962,7 +4962,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "roomcast-audio"
+name = "roomferry-audio"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -4975,11 +4975,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "roomcast-driver"
+name = "roomferry-driver"
 version = "0.1.0"
 
 [[package]]
-name = "roomcast-sonos"
+name = "roomferry-sonos"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",

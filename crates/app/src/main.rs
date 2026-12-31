@@ -27,7 +27,7 @@ struct Shell {
 
 fn main() {
     env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("warn,roomcast=info"),
+        env_logger::Env::default().default_filter_or("warn,roomferry=info"),
     )
     .init();
     // The installer uses this before it replaces or removes the exe.

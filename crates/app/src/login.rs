@@ -38,7 +38,7 @@ impl CallbackListener {
                 while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
                     header.clear();
                 }
-                let page = "<!doctype html><meta charset=utf-8><title>Roomcast</title><p style='font:16px system-ui;margin:3em'>You can close this tab and return to Roomcast.";
+                let page = "<!doctype html><meta charset=utf-8><title>RoomFerry</title><p style='font:16px system-ui;margin:3em'>You can close this tab and return to RoomFerry.";
                 let _ = write!(
                     reader.into_inner().get_mut(),
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",

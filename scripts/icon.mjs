@@ -1,4 +1,4 @@
-// Draws crates/app/icons/roomcast.ico: the tray icon (see tray.rs) in every size
+// Draws crates/app/icons/roomferry.ico: the tray icon (see tray.rs) in every size
 // Windows asks for. Run with `node scripts/icon.mjs` after changing the design.
 import { writeFileSync } from "node:fs";
 import { crc32, deflateSync } from "node:zlib";
@@ -95,6 +95,6 @@ images.forEach((image, i) => {
   offset += image.length;
 });
 writeFileSync(
-  new URL("../crates/app/icons/roomcast.ico", import.meta.url),
+  new URL("../crates/app/icons/roomferry.ico", import.meta.url),
   Buffer.concat([directory, ...images]),
 );

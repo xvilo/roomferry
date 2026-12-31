@@ -14,7 +14,7 @@ use windows::{
 
 /// Holds the id of the device we muted, for when we are killed before unmuting it.
 fn marker() -> PathBuf {
-    std::env::temp_dir().join("roomcast-muted")
+    std::env::temp_dir().join("roomferry-muted")
 }
 
 /// `id` is a cpal device id: "wasapi:" and the endpoint id.

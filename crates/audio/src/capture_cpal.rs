@@ -42,13 +42,13 @@ pub fn install_driver() -> anyhow::Result<DriverInstall> {
     let driver = executable
         .parent()
         .context("no parent folder")?
-        .join("../Resources/Roomcast.driver");
+        .join("../Resources/RoomFerry.driver");
     if !driver.exists() {
         return Ok(DriverInstall::NotAvailable);
     }
     // The path is passed as an argument and quoted by AppleScript, never spliced in.
     const SCRIPT: &str = r#"on run argv
-        set target to "/Library/Audio/Plug-Ins/HAL/Roomcast.driver"
+        set target to "/Library/Audio/Plug-Ins/HAL/RoomFerry.driver"
         do shell script "rm -rf " & quoted form of target & " && cp -R " & quoted form of (item 1 of argv) & " " & quoted form of target & " && chown -R root:wheel " & quoted form of target & " && killall coreaudiod" with administrator privileges
     end run"#;
     let output = std::process::Command::new("osascript")
@@ -71,7 +71,7 @@ pub fn install_driver() -> anyhow::Result<DriverInstall> {
     // Exit codes: 2 download failed, 3 not signed by the maker, 4 declined.
     const SCRIPT: &str = r#"
         $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
-        $dir = Join-Path $env:TEMP ('roomcast-' + [guid]::NewGuid())
+        $dir = Join-Path $env:TEMP ('roomferry-' + [guid]::NewGuid())
         try {
             New-Item -ItemType Directory $dir | Out-Null
             [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
@@ -81,7 +81,7 @@ pub fn install_driver() -> anyhow::Result<DriverInstall> {
             $signature = Get-AuthenticodeSignature $setup
         } catch { exit 2 }
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=BUREL VINCENT Entrepreneur individuel,') { exit 3 }
-        if ($env:ROOMCAST_CHECK_ONLY) { Remove-Item -Recurse $dir; exit 0 }
+        if ($env:ROOMFERRY_CHECK_ONLY) { Remove-Item -Recurse $dir; exit 0 }
         try { Start-Process $setup -Verb RunAs -Wait -WorkingDirectory "$dir\cable" } catch { exit 4 }
         Remove-Item -Recurse $dir -ErrorAction SilentlyContinue
         exit 0
@@ -209,7 +209,7 @@ mod tests {
     #[ignore = "downloads VB-CABLE"]
     fn cable_download_is_signed_by_its_maker() {
         // SAFETY: nothing else in this test binary reads this variable.
-        unsafe { std::env::set_var("ROOMCAST_CHECK_ONLY", "1") };
+        unsafe { std::env::set_var("ROOMFERRY_CHECK_ONLY", "1") };
         assert_eq!(install_driver().unwrap(), DriverInstall::NeedsRestart);
     }
 }

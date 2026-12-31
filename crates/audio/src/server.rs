@@ -48,7 +48,7 @@ impl Server {
             clients: Mutex::default(),
             connected: AtomicUsize::new(0),
             ran_out: AtomicBool::new(false),
-            path: format!("/{token}/roomcast.wav"),
+            path: format!("/{token}/roomferry.wav"),
             preroll,
         });
         let accept = shared.clone();

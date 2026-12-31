@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use roomcast_sonos::{ClientConfig, Tokens};
+use roomferry_sonos::{ClientConfig, Tokens};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -33,12 +33,12 @@ impl Default for Config {
 }
 
 pub fn path() -> PathBuf {
-    std::env::var_os("ROOMCAST_CONFIG")
+    std::env::var_os("ROOMFERRY_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             dirs::config_dir()
                 .unwrap_or_else(std::env::temp_dir)
-                .join("roomcast")
+                .join("roomferry")
                 .join("config.json")
         })
 }
@@ -51,7 +51,7 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(e.into()),
         };
-        if let Ok(players) = std::env::var("ROOMCAST_PLAYERS") {
+        if let Ok(players) = std::env::var("ROOMFERRY_PLAYERS") {
             config.players = players.split(',').map(|p| p.trim().to_owned()).collect();
         }
         Ok(config)
@@ -85,7 +85,7 @@ pub mod secrets {
     use super::Tokens;
 
     fn entry() -> keyring::Result<keyring::Entry> {
-        keyring::Entry::new("Roomcast", "sonos-refresh-token")
+        keyring::Entry::new("RoomFerry", "sonos-refresh-token")
     }
 
     pub fn load() -> Option<Tokens> {

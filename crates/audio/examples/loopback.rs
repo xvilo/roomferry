@@ -11,7 +11,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use roomcast_audio::{Kind, Server, Stream, prefer, sources};
+    use roomferry_audio::{Kind, Server, Stream, prefer, sources};
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let all = sources()?;
@@ -85,5 +85,5 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn main() {
-    println!("{:#?}", roomcast_audio::sources());
+    println!("{:#?}", roomferry_audio::sources());
 }

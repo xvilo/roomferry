@@ -218,7 +218,7 @@ impl Backend for LocalBackend {
             let uri = media.get("CurrentURI").unwrap_or("");
             // The suffix check skips a stream of ours that an earlier run left behind.
             if !uri.is_empty()
-                && !uri.ends_with("/roomcast.wav")
+                && !uri.ends_with("/roomferry.wav")
                 && uri != url
                 && !uri.starts_with("x-rincon:")
             {
@@ -296,7 +296,7 @@ impl LocalBackend {
 
 fn didl(url: &str, title: &str) -> String {
     format!(
-        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"><item id=\"roomcast\" parentID=\"0\" restricted=\"1\"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo=\"http-get:*:audio/wav:*\">{}</res></item></DIDL-Lite>",
+        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"><item id=\"roomferry\" parentID=\"0\" restricted=\"1\"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo=\"http-get:*:audio/wav:*\">{}</res></item></DIDL-Lite>",
         escape(title),
         escape(url)
     )

@@ -1,5 +1,5 @@
 //! Prints rooms and groups on this network. Read-only.
-use roomcast_sonos::{Backend, LocalBackend};
+use roomferry_sonos::{Backend, LocalBackend};
 
 fn main() {
     match LocalBackend::new(Vec::new()).groups() {

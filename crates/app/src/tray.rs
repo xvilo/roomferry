@@ -24,7 +24,7 @@ impl Tray {
     /// Must run on the main thread after the app has launched.
     pub fn new(_cx: &App, actions: async_channel::Sender<TrayAction>) -> anyhow::Result<Self> {
         let menu = Menu::new();
-        let open = MenuItem::new("Open Roomcast", true, None);
+        let open = MenuItem::new("Open RoomFerry", true, None);
         let quit = MenuItem::new("Quit", true, None);
         menu.append_items(&[&open, &quit])?;
         let quit_id = quit.id().clone();
@@ -50,7 +50,7 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("Roomcast")
+            .with_tooltip("RoomFerry")
             .with_icon(draw(IDLE)?)
             .build()?;
         Ok(Self { icon, shown: None })
@@ -65,7 +65,7 @@ impl Tray {
             (_, Connection::LoginRequired) => (IDLE, "Sign-in required"),
             _ => (IDLE, "Not connected"),
         };
-        let shown = Some((color, format!("Roomcast: {status}")));
+        let shown = Some((color, format!("RoomFerry: {status}")));
         if self.shown != shown {
             self.shown = shown;
             let _ = self.icon.set_icon(draw(color).ok());

@@ -37,7 +37,7 @@ pub enum DriverInstall {
 
 /// Virtual devices people install to route audio, best first.
 const ROUTING: &[&str] = &[
-    "roomcast",
+    "roomferry",
     "cable input",
     "blackhole 2ch",
     "blackhole",

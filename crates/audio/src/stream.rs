@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn wrong_path_is_refused() {
         let server = Server::start(Duration::ZERO).unwrap();
-        let mut client = get(&format!("http://x:{}/guess/roomcast.wav", server.port()));
+        let mut client = get(&format!("http://x:{}/guess/roomferry.wav", server.port()));
         let mut reply = String::new();
         client.read_to_string(&mut reply).unwrap();
         assert!(reply.starts_with("HTTP/1.1 404"));

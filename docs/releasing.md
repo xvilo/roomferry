@@ -20,8 +20,8 @@ cargo install cargo-about --version 0.9.3 --locked --features cli
 ```
 
 The result is in `dist\release`. Use it for testing only: an exe built on your own computer
-contains paths with your user name. Share the one that GitHub builds. The script downloads Inno Setup, checks its hash and
-does not install it.
+contains paths with your user name. Share the one that GitHub builds. The script
+downloads Inno Setup, checks its hash and does not install it.
 
 ## Turn on signing with Azure Artifact Signing
 

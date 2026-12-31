@@ -1,6 +1,6 @@
 [package]
-name = "roomcast-driver"
-description = "Core Audio HAL plug-in providing the Roomcast virtual device on macOS"
+name = "roomferry-driver"
+description = "Core Audio HAL plug-in providing the RoomFerry virtual device on macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

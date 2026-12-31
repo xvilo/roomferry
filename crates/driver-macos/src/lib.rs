@@ -1,4 +1,4 @@
-//! A Core Audio HAL plug-in (AudioServerPlugIn) with one stereo device, "Roomcast".
+//! A Core Audio HAL plug-in (AudioServerPlugIn) with one stereo device, "RoomFerry".
 //! Whatever apps play to its output can be read back from its input.
 //!
 //! coreaudiod loads the bundle from /Library/Audio/Plug-Ins/HAL. [`properties`] and

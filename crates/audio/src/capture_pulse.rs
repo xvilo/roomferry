@@ -15,7 +15,7 @@ use crossbeam_channel::Sender;
 
 use crate::{Capture, DriverInstall, Kind, Packet, RATE, Source, Support, device::kind_of};
 
-const SINK: &str = "roomcast";
+const SINK: &str = "roomferry";
 const MISSING: &str = "pactl not found; install pulseaudio-utils";
 
 pub struct Guard(Child);
@@ -43,7 +43,7 @@ fn pactl(args: &[&str]) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// A null sink named "Roomcast" that exists while the app runs.
+/// A null sink named "RoomFerry" that exists while the app runs.
 pub struct VirtualDevice {
     module: Option<String>,
 }
@@ -57,7 +57,7 @@ impl VirtualDevice {
         let args = [
             "module-null-sink",
             &sink_name,
-            "sink_properties=device.description=Roomcast",
+            "sink_properties=device.description=RoomFerry",
             &rate,
             "channels=2",
         ];
@@ -134,7 +134,7 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
             "--format=s16le",
             "--channels=2",
             "--latency-msec=20",
-            "--client-name=Roomcast",
+            "--client-name=RoomFerry",
         ])
         .arg(format!("--rate={RATE}"))
         .arg(format!("--device={}.monitor", source.id))

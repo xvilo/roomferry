@@ -84,15 +84,15 @@ pub fn get(object: u32, selector: u32, scope: u32, running: bool) -> Option<Valu
         (PLUGIN, b"stdv") => int(0),
         (DEVICE, b"stdv") => int(PLUGIN),
         (INPUT | OUTPUT, b"stdv") => int(DEVICE),
-        (PLUGIN | DEVICE, b"lmak") => Value::Text("Roomcast"),
+        (PLUGIN | DEVICE, b"lmak") => Value::Text("RoomFerry"),
 
         (PLUGIN, b"ownd" | b"dev#") => ids(&[DEVICE]),
         (PLUGIN, b"box#" | b"clk#") => ids(&[]),
         (PLUGIN, b"rsrc") => Value::Text(""),
 
-        (DEVICE, b"lnam") => Value::Text("Roomcast"),
+        (DEVICE, b"lnam") => Value::Text("RoomFerry"),
         (DEVICE, b"uid ") => Value::Text(DEVICE_UID),
-        (DEVICE, b"muid") => Value::Text("RoomcastDevice_Model"),
+        (DEVICE, b"muid") => Value::Text("RoomFerryDevice_Model"),
         (DEVICE, b"ownd" | b"stm#") => ids(&streams(scope)),
         (DEVICE, b"tran") => int(code(b"virt")),
         (DEVICE, b"akin") => ids(&[DEVICE]),
@@ -124,8 +124,8 @@ pub fn get(object: u32, selector: u32, scope: u32, running: bool) -> Option<Valu
         (DEVICE, b"ring") => int(PERIOD),
 
         (INPUT | OUTPUT, b"ownd") => ids(&[]),
-        (INPUT, b"lnam") => Value::Text("Roomcast Input"),
-        (OUTPUT, b"lnam") => Value::Text("Roomcast Output"),
+        (INPUT, b"lnam") => Value::Text("RoomFerry Input"),
+        (OUTPUT, b"lnam") => Value::Text("RoomFerry Output"),
         (INPUT | OUTPUT, b"sact") => int(1),
         (INPUT | OUTPUT, b"sdir") => int((object == INPUT) as u32),
         (INPUT, b"term") => int(code(b"micr")),
@@ -152,7 +152,7 @@ pub fn is_settable(object: u32, selector: u32) -> bool {
     )
 }
 
-pub const DEVICE_UID: &str = "RoomcastDevice_UID";
+pub const DEVICE_UID: &str = "RoomFerryDevice_UID";
 
 #[cfg(test)]
 mod tests {

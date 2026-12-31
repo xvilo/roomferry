@@ -1,41 +1,64 @@
-# Roomcast
+# RoomFerry: stream PC audio to Sonos
 
-Play this computer's sound on Sonos. Roomcast lives in the system tray, captures your
-system's sound and streams it to your speakers. The pop-up shows the connection,
-and lets you pick, group and ungroup rooms and set their volume.
+RoomFerry plays your computer's sound on Sonos speakers. It is a free, open-source
+tray app that sends everything your PC plays, whether that is Spotify, YouTube, a
+browser or a game, to one or more Sonos rooms over your own network.
 
-Written in Rust with [GPUI](https://github.com/zed-industries/gpui).
+![The RoomFerry pop-up with three Sonos rooms, volume sliders and a Start streaming button](docs/popup.png)
+
+- **No driver needed on Windows.** It captures the system sound directly.
+- **Rooms and groups.** Pick a room, group and ungroup rooms, and set their volume.
+- **No account.** It finds your speakers on the local network.
+- **No echo.** It can mute the computer while Sonos plays.
+
+[Download for Windows](https://github.com/xvilo/roomferry/releases), run the installer,
+choose a room and select **Start streaming**. It needs Windows 10 (1809) or later.
+
+RoomFerry also builds on Linux and macOS, but there are no downloads for those yet, and
+the macOS version has never been run on a Mac.
+
+## Questions
+
+**How do I play my PC's sound on Sonos?** Sonos has no input for a computer's sound on
+most speakers. RoomFerry captures it and offers it to the speaker as a live stream.
+
+**Is there a delay?** Yes, a second or more, because Sonos buffers live streams. That is
+fine for music, radio and podcasts but not for video or games.
+
+**Can I send only one app to Sonos?** Yes, with a virtual cable such as VB-CABLE; see
+below.
+
+**Why does Windows warn about the download?** The app is new and not signed yet.
 
 ## Where the sound comes from
 
 | System | Source | Setup |
 | --- | --- | --- |
-| Linux | "Roomcast", created while the app runs | `pactl` and `parec` (package `pulseaudio-utils`); works with PulseAudio and PipeWire |
-| macOS | "Roomcast", from the bundled driver | Choose **Install driver** once. BlackHole also works |
+| Linux | "RoomFerry", created while the app runs | `pactl` and `parec` (package `pulseaudio-utils`); works with PulseAudio and PipeWire |
+| macOS | "RoomFerry", from the bundled driver | Choose **Install driver** once. BlackHole also works |
 | Windows | Everything the computer plays, or VB-CABLE if installed | None |
 
-On Windows, Roomcast needs no driver: it captures the current output directly, follows
+On Windows, RoomFerry needs no driver: it captures the current output directly, follows
 it when you switch, and mutes the computer while streaming so you don't hear an echo.
 You can turn the muting off.
 
 A virtual cable is only useful to send *some* apps to Sonos and keep the rest on the
-computer. If [VB-CABLE](https://vb-audio.com/Cable/) is installed, Roomcast uses it by
-default. Otherwise you can install it from the device list; Roomcast downloads it from
+computer. If [VB-CABLE](https://vb-audio.com/Cable/) is installed, RoomFerry uses it by
+default. Otherwise you can install it from the device list; RoomFerry downloads it from
 its maker and checks the signature first. VB-CABLE is donationware by VB-Audio.
-Roomcast has no Windows driver of its own, because Windows only loads drivers signed
+RoomFerry has no Windows driver of its own, because Windows only loads drivers signed
 through a Microsoft hardware developer account.
 
 ## Use
 
-1. Choose a room in Roomcast and select **Start streaming**.
+1. Choose a room in RoomFerry and select **Start streaming**.
 2. If you use a virtual device, make it your system's output (**Sound settings**, or
    **Use for all sound** on Linux).
 
 Allow incoming connections on TCP port 47810 if your firewall asks: speakers fetch the
-audio from this computer. Sonos buffers live streams, so expect a delay of a second or
-more. That is fine for music but not for video or games.
+audio from this computer.
 
-Starting Roomcast again opens the pop-up of the running one. That helps on desktops
+Starting RoomFerry again opens the pop-up of the running one. That helps on desktops
 without a tray, such as GNOME without the AppIndicator extension.
 
 ## Build
@@ -43,29 +66,29 @@ without a tray, such as GNOME without the AppIndicator extension.
 Rust is pinned in `rust-toolchain.toml`.
 
 ```
-cargo run --release -p roomcast
+cargo run --release -p roomferry
 ```
 
 - Linux needs `libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
   libx11-xcb-dev`.
-- macOS: `scripts/macos/bundle.sh` builds `dist/Roomcast.app` with the driver inside.
+- macOS: `scripts/macos/bundle.sh` builds `dist/RoomFerry.app` with the driver inside.
 - Windows: if linking fails with `LNK1104`, the path is too long; set
   `CARGO_TARGET_DIR` to a short one. [Releasing](docs/releasing.md) covers the installer.
 
 ## Develop without disturbing anyone
 
 ```
-cargo run -p roomcast-sonos --example mock_sonos --features mock
+cargo run -p roomferry-sonos --example mock_sonos --features mock
 ```
 
-This runs a fake household and prints a `ROOMCAST_PLAYERS=…` value; start Roomcast
+This runs a fake household and prints a `ROOMFERRY_PLAYERS=…` value; start RoomFerry
 with that variable set. `MOCK_LOCKED=1` makes it demand a sign-in, and
-`ROOMCAST_KEEP_OPEN=1` keeps the pop-up open.
+`ROOMFERRY_KEEP_OPEN=1` keeps the pop-up open.
 
 ```
 cargo test --workspace                 # no hardware needed
-cargo test -p roomcast -- --ignored    # end to end, needs a virtual device
-cargo run -p roomcast-audio --example loopback
+cargo test -p roomferry -- --ignored    # end to end, needs a virtual device
+cargo run -p roomferry-audio --example loopback
 ```
 
 | Crate | Purpose |
@@ -82,10 +105,14 @@ cargo run -p roomcast-audio --example loopback
 
 ## Settings
 
-`roomcast/config.json` in the user configuration folder. `players` lists speaker
+`roomferry/config.json` in the user configuration folder. `players` lists speaker
 addresses for networks that block discovery. `buffer_ms` adds buffering if playback
 stutters. `sonos` holds [sign-in credentials](docs/sonos-login.md).
 
 ## Licence
 
 [MIT](LICENSE)
+
+RoomFerry is written in Rust with [GPUI](https://github.com/zed-industries/gpui). It is an
+independent project, not affiliated with or endorsed by Sonos, Inc. Sonos is a trademark
+of Sonos, Inc.

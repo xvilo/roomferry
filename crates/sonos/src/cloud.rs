@@ -9,7 +9,7 @@ use crate::{Backend, Error, Group, PlayState, Player, Result};
 const AUTHORIZE: &str = "https://api.sonos.com/login/v3/oauth";
 const TOKEN: &str = "https://api.sonos.com/login/v3/oauth/access";
 const API: &str = "https://api.ws.sonos.com/control/api/v1";
-const APP_ID: &str = "app.roomcast.desktop";
+const APP_ID: &str = "app.roomferry.desktop";
 
 /// Credentials of a Control API integration from <https://developer.sonos.com>.
 #[derive(Clone, Default, Serialize, Deserialize)]

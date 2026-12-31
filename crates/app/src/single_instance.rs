@@ -11,20 +11,20 @@ pub enum Request {
     Quit,
 }
 
-const LENGTH: usize = 14;
+const LENGTH: usize = 15;
 
 impl Request {
     const fn message(self) -> &'static [u8; LENGTH] {
         match self {
-            Self::Open => b"roomcast-open\n",
-            Self::Quit => b"roomcast-quit\n",
+            Self::Open => b"roomferry-open\n",
+            Self::Quit => b"roomferry-quit\n",
         }
     }
 }
 
-/// `ROOMCAST_INSTANCE_PORT` lets a test copy run next to the user's own.
+/// `ROOMFERRY_INSTANCE_PORT` lets a test copy run next to the user's own.
 fn port() -> u16 {
-    std::env::var("ROOMCAST_INSTANCE_PORT")
+    std::env::var("ROOMFERRY_INSTANCE_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(47_812)
@@ -34,7 +34,7 @@ fn port() -> u16 {
 /// `on_request` is called when a later instance does the same to us.
 pub fn claim(request: Option<Request>, on_request: impl Fn(Request) + Send + 'static) -> bool {
     let Ok(listener) = TcpListener::bind(("127.0.0.1", port())) else {
-        // Some other program may own the port; only a Roomcast answers the greeting.
+        // Some other program may own the port; only a RoomFerry answers the greeting.
         return match request {
             Some(request) => !send(request).unwrap_or(false),
             None => false,

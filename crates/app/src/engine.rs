@@ -7,8 +7,8 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use roomcast_audio::{DriverInstall, Server, Source, Stream, VirtualDevice, prefer};
-use roomcast_sonos::{
+use roomferry_audio::{DriverInstall, Server, Source, Stream, VirtualDevice, prefer};
+use roomferry_sonos::{
     Backend, CloudBackend, Error, Group, LocalBackend, PendingLogin, PlayState, Tokens,
 };
 
@@ -17,7 +17,7 @@ use crate::{
     login::CallbackListener,
 };
 
-const TITLE: &str = "Roomcast";
+const TITLE: &str = "RoomFerry";
 /// How long players get to open the stream before we call it a problem.
 const GRACE: Duration = Duration::from_secs(8);
 
@@ -223,7 +223,7 @@ impl Worker {
             self.use_cloud(tokens);
         }
         self.update_login_state();
-        roomcast_audio::recover_mute();
+        roomferry_audio::recover_mute();
         match VirtualDevice::create() {
             Ok(device) => self.device = Some(device),
             Err(e) => self.state.notice = Some(format!("Could not create the audio device: {e}")),
@@ -296,14 +296,14 @@ impl Worker {
                 self.with_group(&group, |b, g| b.set_muted(g, muted))
             }
             Command::RouteSystemAudio => match &self.state.source {
-                Some(source) => roomcast_audio::route_system_audio(source).map_err(text),
+                Some(source) => roomferry_audio::route_system_audio(source).map_err(text),
                 None => Ok(()),
             },
             Command::InstallDriver => {
                 // Waits for a password prompt, so keep it off this thread.
                 let commands = self.commands.clone();
                 std::thread::spawn(move || {
-                    let result = roomcast_audio::install_driver().map_err(text);
+                    let result = roomferry_audio::install_driver().map_err(text);
                     let _ = commands.send(Command::DriverInstalled(result));
                 });
                 Ok(())
@@ -321,7 +321,7 @@ impl Worker {
                             Some("Restart Windows to finish installing VB-Cable.".into());
                     }
                     DriverInstall::NotAvailable => {
-                        self.state.open_url = Some(roomcast_audio::setup_url().into());
+                        self.state.open_url = Some(roomferry_audio::setup_url().into());
                     }
                 }
                 Ok(())
@@ -433,7 +433,7 @@ impl Worker {
             }
         }
         self.check_still_ours();
-        self.state.default_output = roomcast_audio::default_output();
+        self.state.default_output = roomferry_audio::default_output();
         self.next_poll = Instant::now() + Duration::from_secs(interval);
     }
 
@@ -461,7 +461,7 @@ impl Worker {
     fn with_group(
         &mut self,
         id: &str,
-        f: impl FnOnce(&mut dyn Backend, &Group) -> roomcast_sonos::Result<()>,
+        f: impl FnOnce(&mut dyn Backend, &Group) -> roomferry_sonos::Result<()>,
     ) -> Result<(), String> {
         let group = self.state.groups.iter().find(|g| g.id == id).cloned();
         let group = group.ok_or("That group just changed; try again.")?;
@@ -550,7 +550,7 @@ impl Worker {
     // Audio
 
     fn refresh_sources(&mut self) {
-        match roomcast_audio::sources() {
+        match roomferry_audio::sources() {
             Ok(sources) => {
                 self.state.source = prefer(&sources, self.config.source.as_deref()).cloned();
                 self.state.sources = sources;
@@ -677,7 +677,7 @@ impl Worker {
                     "Playback was stopped on Sonos.".into()
                 } else {
                     format!(
-                        "Sonos can't reach this computer. Allow Roomcast in your firewall (TCP port {port})."
+                        "Sonos can't reach this computer. Allow RoomFerry in your firewall (TCP port {port})."
                     )
                 });
                 if paused {
@@ -783,7 +783,7 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use roomcast_sonos::mock::MockHousehold;
+    use roomferry_sonos::mock::MockHousehold;
 
     use super::*;
 
@@ -807,17 +807,17 @@ mod tests {
         players.find(|p| p.name == room).unwrap().id.clone()
     }
 
-    /// Needs a virtual audio device: `cargo test -p roomcast -- --ignored`.
+    /// Needs a virtual audio device: `cargo test -p roomferry -- --ignored`.
     #[test]
     #[ignore = "captures from a real audio device"]
     fn streams_follow_regrouping_and_stop_cleanly() {
         let house = MockHousehold::start(&["A", "B", "C"]).unwrap();
         let config =
-            std::env::temp_dir().join(format!("roomcast-test-{}.json", std::process::id()));
+            std::env::temp_dir().join(format!("roomferry-test-{}.json", std::process::id()));
         // SAFETY: set before the engine thread starts; this is the only test using them.
         unsafe {
-            std::env::set_var("ROOMCAST_PLAYERS", house.hosts().join(","));
-            std::env::set_var("ROOMCAST_CONFIG", &config);
+            std::env::set_var("ROOMFERRY_PLAYERS", house.hosts().join(","));
+            std::env::set_var("ROOMFERRY_CONFIG", &config);
         }
         let (engine, _changes) = Engine::start();
         let state = wait(&engine, "discovery", |s| {
@@ -863,7 +863,7 @@ mod tests {
         wait(&engine, "second stream", |s| s.streaming == Streaming::Live);
         assert_ne!(house.uri("A"), old);
         engine.shutdown();
-        assert!(!house.uri("A").contains("roomcast.wav"), "was {before}");
+        assert!(!house.uri("A").contains("roomferry.wav"), "was {before}");
         let _ = std::fs::remove_file(config);
     }
 }

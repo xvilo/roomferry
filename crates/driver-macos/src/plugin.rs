@@ -193,7 +193,7 @@ fn driver_ref() -> Ref {
 
 /// Named in the bundle's Info.plist as the CFPlugIn factory.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn RoomcastDriver_Create(
+pub unsafe extern "C" fn RoomFerryDriver_Create(
     _allocator: *const c_void,
     requested: *const c_void,
 ) -> *mut c_void {
