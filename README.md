@@ -1,28 +1,35 @@
 # Roomcast
 
-Play this computer's sound on Sonos. Roomcast lives in the system tray, captures a
-virtual audio device and streams it to your speakers. The pop-up shows the connection,
+Play this computer's sound on Sonos. Roomcast lives in the system tray, captures your
+system's sound and streams it to your speakers. The pop-up shows the connection,
 and lets you pick, group and ungroup rooms and set their volume.
 
 Written in Rust with [GPUI](https://github.com/zed-industries/gpui).
 
-## Virtual audio device
+## Where the sound comes from
 
-| System | Device | Setup |
+| System | Source | Setup |
 | --- | --- | --- |
 | Linux | "Roomcast", created while the app runs | `pactl` and `parec` (package `pulseaudio-utils`); works with PulseAudio and PipeWire |
 | macOS | "Roomcast", from the bundled driver | Choose **Install driver** once. BlackHole also works |
-| Windows | An installed virtual cable | Install [VB-CABLE](https://vb-audio.com/Cable/) once |
+| Windows | Everything the computer plays, or VB-CABLE if installed | None |
 
-Windows only loads kernel drivers signed through Microsoft, so Roomcast can't create a
-device by itself there. You can also pick a normal output such as your speakers;
-the sound then plays in both places.
+On Windows, Roomcast needs no driver: it captures the current output directly, follows
+it when you switch, and mutes the computer while streaming so you don't hear an echo.
+You can turn the muting off.
+
+A virtual cable is only useful to send *some* apps to Sonos and keep the rest on the
+computer. If [VB-CABLE](https://vb-audio.com/Cable/) is installed, Roomcast uses it by
+default. Otherwise you can install it from the device list; Roomcast downloads it from
+its maker and checks the signature first. VB-CABLE is donationware by VB-Audio.
+Roomcast has no Windows driver of its own, because Windows only loads drivers signed
+through a Microsoft hardware developer account.
 
 ## Use
 
 1. Choose a room in Roomcast and select **Start streaming**.
-2. Make the virtual device your system's output (**Sound settings**, or **Use for all
-   sound** on Linux).
+2. If you use a virtual device, make it your system's output (**Sound settings**, or
+   **Use for all sound** on Linux).
 
 Allow incoming connections on TCP port 47810 if your firewall asks: speakers fetch the
 audio from this computer. Sonos buffers live streams, so expect a delay of a second or

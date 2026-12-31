@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context, bail};
 use crossbeam_channel::Sender;
 
-use crate::{Capture, Packet, RATE, Source, Support};
+use crate::{Capture, DriverInstall, Kind, Packet, RATE, Source, Support, device::kind_of};
 
 const SINK: &str = "roomcast";
 const MISSING: &str = "pactl not found; install pulseaudio-utils";
@@ -89,8 +89,13 @@ impl Drop for VirtualDevice {
 }
 
 /// Nothing to install; the sink is created on demand.
-pub fn install_driver() -> anyhow::Result<bool> {
-    Ok(true)
+pub fn install_driver() -> anyhow::Result<DriverInstall> {
+    Ok(DriverInstall::Ready)
+}
+
+/// Id of the output the system plays to.
+pub fn default_output() -> Option<String> {
+    Some(pactl(&["get-default-sink"]).ok()?.trim().to_owned())
 }
 
 pub fn sources() -> anyhow::Result<Vec<Source>> {
@@ -104,13 +109,17 @@ pub fn sources() -> anyhow::Result<Vec<Source>> {
             && let Some(id) = id.take()
         {
             sources.push(Source {
-                is_virtual: id == SINK,
+                kind: if id == SINK {
+                    Kind::Virtual
+                } else {
+                    kind_of(name)
+                },
                 id,
                 name: name.to_owned(),
             });
         }
     }
-    sources.sort_by_key(|s| (!s.is_virtual, s.name.clone()));
+    sources.sort_by_key(|s| (s.kind != Kind::Virtual, s.name.clone()));
     Ok(sources)
 }
 
@@ -139,10 +148,15 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
     std::thread::spawn(move || {
         let mut buf = [0u8; 1920]; // 10 ms
         while out.read_exact(&mut buf).is_ok() {
-            let packet = buf
+            let samples = buf
                 .chunks_exact(2)
                 .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
-                .collect();
+                .collect::<Vec<f32>>();
+            let packet = Packet {
+                samples,
+                rate: RATE,
+                channels: 2,
+            };
             if tx.send(packet).is_err() {
                 break;
             }
@@ -150,8 +164,6 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
         ended.store(true, Ordering::Relaxed);
     });
     Ok(Capture {
-        rate: RATE,
-        channels: 2,
         failed,
         _guard: Guard(child),
     })

@@ -7,67 +7,126 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, unbounded};
+use anyhow::Context;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
-use crate::{Capture, FRAME_BYTES, Packet, RATE, Server, Source, convert::Converter, platform};
+#[cfg(windows)]
+use crate::mute::Mute;
+use crate::{
+    Capture, FRAME_BYTES, Kind, Packet, RATE, Server, Source, convert::Converter, platform,
+};
 
 /// A capture feeding a [`Server`]. Dropping it stops both ends.
 pub struct Stream {
     server: Server,
-    failed: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
     pump: Option<JoinHandle<()>>,
+    packets: Sender<Packet>,
+    source: Source,
+    /// Id of the device being captured and, for [`Kind::System`], followed.
+    device: Option<String>,
     capture: Option<Capture>,
+    mute_here: bool,
+    #[cfg(windows)]
+    mute: Option<Mute>,
+    next_check: Instant,
 }
 
 impl Stream {
-    pub fn start(source: &Source, server: &Server) -> anyhow::Result<Self> {
-        let (tx, rx) = unbounded();
-        let capture = platform::capture(source, tx)?;
-        let format = (capture.rate, capture.channels);
-        log::info!(
-            "capturing {} at {} Hz, {} channels",
-            source.name,
-            format.0,
-            format.1
-        );
-        Ok(Self::run(
-            server,
-            rx,
-            format,
-            capture.failed.clone(),
-            Some(capture),
-        ))
+    /// `mute_here` silences this computer meanwhile, where [`crate::CAN_MUTE`].
+    pub fn start(source: &Source, server: &Server, mute_here: bool) -> anyhow::Result<Self> {
+        let (packets, rx) = unbounded();
+        let mut stream = Self::run(server, source.clone(), packets, rx);
+        stream.mute_here = mute_here;
+        stream.attach()?;
+        Ok(stream)
     }
 
-    fn run(
-        server: &Server,
-        rx: Receiver<Packet>,
-        (rate, channels): (u32, usize),
-        failed: Arc<AtomicBool>,
-        capture: Option<Capture>,
-    ) -> Self {
+    fn run(server: &Server, source: Source, packets: Sender<Packet>, rx: Receiver<Packet>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let level = Arc::new(AtomicU32::new(0));
         let pump = {
             let (server, stop, level) = (server.clone(), stop.clone(), level.clone());
-            let converter = Converter::new(rate, channels);
-            std::thread::spawn(move || pump(&server, &rx, converter, &stop, &level))
+            std::thread::spawn(move || pump(&server, &rx, &stop, &level))
         };
         Self {
             server: server.clone(),
-            failed,
             stop,
             level,
             pump: Some(pump),
-            capture,
+            packets,
+            source,
+            device: None,
+            capture: None,
+            mute_here: false,
+            #[cfg(windows)]
+            mute: None,
+            next_check: Instant::now(),
         }
     }
 
-    /// The device went away or the OS ended the capture.
-    pub fn failed(&self) -> bool {
-        self.failed.load(Ordering::Relaxed)
+    /// Capture the device `source` stands for right now.
+    fn attach(&mut self) -> anyhow::Result<()> {
+        self.capture = None;
+        let mut device = self.source.clone();
+        if device.kind == Kind::System {
+            device.id = platform::default_output().context("this computer has no audio output")?;
+        }
+        let changed = self.device.as_ref() != Some(&device.id);
+        self.capture = Some(platform::capture(&device, self.packets.clone())?);
+        self.device = Some(device.id);
+        if changed {
+            self.apply_mute();
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn apply_mute(&mut self) {
+        // Unmute the old device before looking at the new one.
+        self.mute = None;
+        if let Some(id) = &self.device
+            && self.mute_here
+            && self.source.kind != Kind::Virtual
+        {
+            self.mute = Mute::new(id)
+                .inspect_err(|e| log::warn!("could not mute: {e}"))
+                .ok();
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn apply_mute(&mut self) {}
+
+    pub fn set_mute_here(&mut self, mute: bool) {
+        if self.mute_here != mute {
+            self.mute_here = mute;
+            self.apply_mute();
+        }
+    }
+
+    /// Call regularly. Follows the system when it switches outputs; players hear
+    /// silence for a moment. Returns `false` once the capture is lost for good.
+    pub fn keep_alive(&mut self) -> bool {
+        let failed = self
+            .capture
+            .as_ref()
+            .is_none_or(|c| c.failed.load(Ordering::Relaxed));
+        if self.source.kind != Kind::System {
+            return !failed;
+        }
+        if Instant::now() >= self.next_check {
+            self.next_check = Instant::now() + Duration::from_secs(1);
+            let current = platform::default_output();
+            if (failed || current != self.device)
+                && current.is_some()
+                && let Err(e) = self.attach()
+            {
+                log::warn!("could not switch output: {e:#}");
+            }
+        }
+        true
     }
 
     /// Loudest sample since the last call, 0 to 1.
@@ -87,13 +146,9 @@ impl Drop for Stream {
     }
 }
 
-fn pump(
-    server: &Server,
-    rx: &Receiver<Packet>,
-    mut converter: Converter,
-    stop: &AtomicBool,
-    level: &AtomicU32,
-) {
+fn pump(server: &Server, rx: &Receiver<Packet>, stop: &AtomicBool, level: &AtomicU32) {
+    let mut converter = Converter::new(RATE, 2);
+    let mut format = (RATE, 2);
     // Many devices deliver nothing at all while no app is playing. Players drop a
     // stream that dries up, so gaps are filled with silence up to the wall clock.
     let mut started = Instant::now();
@@ -103,7 +158,12 @@ fn pump(
         let samples = match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(packet) => {
                 last_audio = Instant::now();
-                converter.convert(&packet)
+                // Another output may use another format.
+                if format != (packet.rate, packet.channels) {
+                    format = (packet.rate, packet.channels);
+                    converter = Converter::new(packet.rate, packet.channels);
+                }
+                converter.convert(&packet.samples)
             }
             Err(RecvTimeoutError::Timeout) => {
                 if last_audio.elapsed() < Duration::from_millis(60) {
@@ -173,7 +233,12 @@ mod tests {
     fn streams_audio_and_fills_gaps_with_silence_in_real_time() {
         let server = Server::start(Duration::ZERO).unwrap();
         let (tx, rx) = unbounded();
-        let _stream = Stream::run(&server, rx, (RATE, 2), Default::default(), None);
+        let source = Source {
+            id: "test".into(),
+            name: "Test".into(),
+            kind: Kind::Virtual,
+        };
+        let _stream = Stream::run(&server, source, tx.clone(), rx);
         let mut client = get(&server.url_for(None).unwrap());
         // Nothing is captured, yet half a second of audio takes about half a second.
         let begin = Instant::now();
@@ -184,7 +249,13 @@ mod tests {
         assert!(silence[44..].iter().all(|b| *b == 0));
         assert_eq!(server.connected(), 1);
 
-        tx.send(vec![0.5; 960]).unwrap();
+        let samples = vec![0.5; 960];
+        tx.send(Packet {
+            samples,
+            rate: RATE,
+            channels: 2,
+        })
+        .unwrap();
         let mut rest = vec![0; 40_000];
         client.read_exact(&mut rest).unwrap();
         assert!(
@@ -200,5 +271,54 @@ mod tests {
         let mut reply = String::new();
         client.read_to_string(&mut reply).unwrap();
         assert!(reply.starts_with("HTTP/1.1 404"));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod mute_tests {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+    use super::*;
+    use crate::mute::is_muted;
+
+    /// Uses a device other than the default one, muted, so nothing is heard.
+    #[test]
+    #[ignore = "needs a second audio output"]
+    fn captures_a_muted_output_and_unmutes_it() {
+        let default = platform::default_output();
+        let sources = platform::sources().unwrap();
+        // Playing first keeps this honest: the device must be usable at all.
+        let (source, device) = sources
+            .iter()
+            .filter(|s| s.kind == Kind::Output && Some(&s.id) != default.as_ref())
+            .find_map(|s| {
+                let device = cpal::default_host().device_by_id(&s.id.parse().ok()?)?;
+                (!is_muted(&s.id).ok()?).then_some((s, device))
+            })
+            .expect("no spare output");
+        let server = Server::start(Duration::ZERO).unwrap();
+        let stream = Stream::start(source, &server, true).unwrap();
+        assert!(is_muted(&source.id).unwrap());
+        let config = device.default_output_config().unwrap().into();
+        let tone = device
+            .build_output_stream(
+                config,
+                |out: &mut [f32], _: &_| out.fill(0.02),
+                |_| {},
+                None,
+            )
+            .unwrap();
+        tone.play().unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!((stream.take_level() - 0.02).abs() < 0.002);
+        drop(tone);
+        drop(stream);
+        assert!(!is_muted(&source.id).unwrap());
+
+        // Killed while muted: the next start puts the sound back.
+        std::mem::forget(Mute::new(&source.id).unwrap());
+        assert!(is_muted(&source.id).unwrap());
+        crate::recover_mute();
+        assert!(!is_muted(&source.id).unwrap());
     }
 }

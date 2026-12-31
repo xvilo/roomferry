@@ -7,7 +7,7 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, relative, rgb,
     size, svg,
 };
-use roomcast_audio::{Support, VirtualDevice};
+use roomcast_audio::{CAN_MUTE, Kind, Support, VirtualDevice};
 use roomcast_sonos::{Group, PlayState};
 
 use crate::{
@@ -658,7 +658,15 @@ impl Popup {
     fn footer(&self, state: &Snapshot, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let streaming = state.streaming != Streaming::Off;
         let ready = state.source.is_some() && state.selected.is_some();
-        let has_virtual = state.sources.iter().any(|s| s.is_virtual);
+        let has_virtual = state.sources.iter().any(|s| s.kind == Kind::Virtual);
+        let source_is = |kind| state.source.as_ref().is_some_and(|s| s.kind == kind);
+        // Nothing is heard on Sonos until the system plays to the virtual device.
+        let playing_elsewhere = state
+            .sources
+            .iter()
+            .find(|s| state.default_output.as_ref() == Some(&s.id))
+            .filter(|s| source_is(Kind::Virtual) && state.source.as_ref() != Some(*s));
+        let mute_here = state.mute_here;
         div()
             .p_3()
             .flex()
@@ -754,7 +762,7 @@ impl Popup {
                                         .truncate()
                                         .child(source.name.clone()),
                                 )
-                                .when(!source.is_virtual, |d| {
+                                .when(source.kind == Kind::Output && !CAN_MUTE, |d| {
                                     d.child(
                                         div()
                                             .text_xs()
@@ -763,7 +771,64 @@ impl Popup {
                                     )
                                 })
                                 .when(chosen, |d| d.child(icon("check", theme.accent)))
-                        })),
+                        }))
+                        .when(
+                            !has_virtual && VirtualDevice::SUPPORT == Support::Optional,
+                            |d| {
+                                d.child(
+                                    div()
+                                        .id("install")
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .text_sm()
+                                        .text_color(theme.accent)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme.hover))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.choosing_source = false;
+                                            this.send(Command::InstallDriver);
+                                            cx.notify();
+                                        }))
+                                        .child("Install VB-Cable virtual device…"),
+                                )
+                            },
+                        ),
+                )
+            })
+            .when(
+                CAN_MUTE && state.source.is_some() && !source_is(Kind::Virtual),
+                |d| {
+                    d.child(
+                        div()
+                            .id("mute-here")
+                            .px_2()
+                            .py_1()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .rounded_md()
+                            .text_sm()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover))
+                            .on_click(cx.listener(move |this, _, _, _| {
+                                this.send(Command::SetMuteHere(!mute_here));
+                            }))
+                            .child(checkbox(mute_here, theme))
+                            .child("Mute this computer while streaming"),
+                    )
+                },
+            )
+            .when_some(playing_elsewhere, |d, current| {
+                d.child(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(format!(
+                            "Sound is going to {}. Choose this device as your output.",
+                            current.name
+                        )),
                 )
             })
             .when(streaming, |d| {
@@ -807,21 +872,24 @@ impl Popup {
                             }
                         })),
                     )
-                    .child(
-                        button(
-                            "route",
-                            if cfg!(target_os = "linux") {
-                                "Use for all sound"
-                            } else {
-                                "Sound settings"
-                            },
-                            false,
-                            theme,
+                    // The system's own sound needs no routing.
+                    .when(!source_is(Kind::System), |d| {
+                        d.child(
+                            button(
+                                "route",
+                                if cfg!(target_os = "linux") {
+                                    "Use for all sound"
+                                } else {
+                                    "Sound settings"
+                                },
+                                false,
+                                theme,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, _| this.send(Command::RouteSystemAudio)),
+                            ),
                         )
-                        .on_click(
-                            cx.listener(|this, _, _, _| this.send(Command::RouteSystemAudio)),
-                        ),
-                    ),
+                    }),
             )
     }
 }

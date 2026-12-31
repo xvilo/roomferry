@@ -12,7 +12,10 @@ use cpal::{
 };
 use crossbeam_channel::Sender;
 
-use crate::{Capture, Packet, Source, Support, device::virtual_rank};
+use crate::{
+    Capture, DriverInstall, Kind, Packet, Source, Support,
+    device::{kind_of, order},
+};
 
 pub type Guard = cpal::Stream;
 
@@ -20,7 +23,11 @@ pub type Guard = cpal::Stream;
 pub struct VirtualDevice;
 
 impl VirtualDevice {
-    pub const SUPPORT: Support = Support::NeedsDriver;
+    pub const SUPPORT: Support = if cfg!(windows) {
+        Support::Optional
+    } else {
+        Support::NeedsDriver
+    };
 
     pub fn create() -> anyhow::Result<Self> {
         Ok(Self)
@@ -28,16 +35,16 @@ impl VirtualDevice {
 }
 
 /// Install the driver shipped inside the app bundle, if there is one. macOS asks the
-/// user for an administrator password. Returns `false` when nothing is bundled.
+/// user for an administrator password.
 #[cfg(target_os = "macos")]
-pub fn install_driver() -> anyhow::Result<bool> {
+pub fn install_driver() -> anyhow::Result<DriverInstall> {
     let executable = std::env::current_exe()?;
     let driver = executable
         .parent()
         .context("no parent folder")?
         .join("../Resources/Roomcast.driver");
     if !driver.exists() {
-        return Ok(false);
+        return Ok(DriverInstall::NotAvailable);
     }
     // The path is passed as an argument and quoted by AppleScript, never spliced in.
     const SCRIPT: &str = r#"on run argv
@@ -51,16 +58,54 @@ pub fn install_driver() -> anyhow::Result<bool> {
     if !output.status.success() {
         anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    Ok(true)
+    Ok(DriverInstall::Ready)
 }
 
-/// Windows drivers must be signed by Microsoft, so none is bundled.
+/// Download VB-CABLE from its maker and run its installer, which shows the licence.
+/// Windows asks for administrator rights.
 #[cfg(windows)]
-pub fn install_driver() -> anyhow::Result<bool> {
-    Ok(false)
+pub fn install_driver() -> anyhow::Result<DriverInstall> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Exit codes: 2 download failed, 3 not signed by the maker, 4 declined.
+    const SCRIPT: &str = r#"
+        $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+        $dir = Join-Path $env:TEMP ('roomcast-' + [guid]::NewGuid())
+        try {
+            New-Item -ItemType Directory $dir | Out-Null
+            [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+            Invoke-WebRequest -UseBasicParsing -OutFile "$dir\cable.zip" 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip'
+            Expand-Archive "$dir\cable.zip" "$dir\cable"
+            $setup = "$dir\cable\VBCABLE_Setup_x64.exe"
+            $signature = Get-AuthenticodeSignature $setup
+        } catch { exit 2 }
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=BUREL VINCENT Entrepreneur individuel,') { exit 3 }
+        if ($env:ROOMCAST_CHECK_ONLY) { Remove-Item -Recurse $dir; exit 0 }
+        try { Start-Process $setup -Verb RunAs -Wait -WorkingDirectory "$dir\cable" } catch { exit 4 }
+        Remove-Item -Recurse $dir -ErrorAction SilentlyContinue
+        exit 0
+    "#;
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()?;
+    match status.code() {
+        Some(0) => Ok(DriverInstall::NeedsRestart),
+        Some(2) => Ok(DriverInstall::NotAvailable),
+        Some(3) => anyhow::bail!("the download is not signed by VB-Audio"),
+        Some(4) => anyhow::bail!("the installer was not allowed to run"),
+        code => anyhow::bail!("the installer failed ({code:?})"),
+    }
 }
 
-/// Playback devices whose output can be captured, virtual ones first.
+/// Id of the output the system plays to.
+pub fn default_output() -> Option<String> {
+    let device = cpal::default_host().default_output_device()?;
+    Some(device.id().ok()?.to_string())
+}
+
+/// Playback devices whose output can be captured, most useful first.
 pub fn sources() -> anyhow::Result<Vec<Source>> {
     let mut sources: Vec<Source> = cpal::default_host()
         .output_devices()?
@@ -68,12 +113,19 @@ pub fn sources() -> anyhow::Result<Vec<Source>> {
             let name = device.description().ok()?.name().to_owned();
             Some(Source {
                 id: device.id().ok()?.to_string(),
-                is_virtual: virtual_rank(&name).is_some(),
+                kind: kind_of(&name),
                 name,
             })
         })
         .collect();
-    sources.sort_by_key(|s| (virtual_rank(&s.name).unwrap_or(usize::MAX), s.name.clone()));
+    if cfg!(windows) {
+        sources.push(Source {
+            id: "system".into(),
+            name: "This computer's sound".into(),
+            kind: Kind::System,
+        });
+    }
+    sources.sort_by_key(order);
     Ok(sources)
 }
 
@@ -91,6 +143,7 @@ pub fn route_system_audio(_source: &Source) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `source` is a concrete device; [`crate::Stream`] resolves [`Kind::System`].
 pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Capture> {
     let device = cpal::default_host()
         .device_by_id(&source.id.parse().context("bad device id")?)
@@ -103,6 +156,11 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
     }?;
     let format = config.sample_format();
     let config: StreamConfig = config.into();
+    let (rate, channels) = (config.sample_rate, config.channels as usize);
+    log::info!(
+        "capturing {} at {rate} Hz, {channels} channels",
+        source.name
+    );
     let failed = Arc::new(AtomicBool::new(false));
     let on_error = {
         let failed = failed.clone();
@@ -118,7 +176,11 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
             device.build_input_stream(
                 config,
                 move |data: &[$t], _: &_| {
-                    let _ = tx.send(data.iter().map($to_f32).collect());
+                    let _ = tx.send(Packet {
+                        samples: data.iter().map($to_f32).collect(),
+                        rate,
+                        channels,
+                    });
                 },
                 on_error,
                 None,
@@ -134,9 +196,20 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
     .with_context(|| format!("could not capture {}", source.name))?;
     stream.play()?;
     Ok(Capture {
-        rate: config.sample_rate,
-        channels: config.channels as usize,
         failed,
         _guard: stream,
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "downloads VB-CABLE"]
+    fn cable_download_is_signed_by_its_maker() {
+        // SAFETY: nothing else in this test binary reads this variable.
+        unsafe { std::env::set_var("ROOMCAST_CHECK_ONLY", "1") };
+        assert_eq!(install_driver().unwrap(), DriverInstall::NeedsRestart);
+    }
 }

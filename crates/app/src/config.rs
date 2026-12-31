@@ -10,6 +10,8 @@ pub struct Config {
     pub room: Option<String>,
     /// Audio device to capture.
     pub source: Option<String>,
+    /// Silence this computer while streaming, when capturing a real output.
+    pub mute_here: bool,
     /// Player addresses to use instead of discovery, for networks that block multicast.
     pub players: Vec<String>,
     /// Silence sent before the audio. Raise it if playback stutters; it adds delay.
@@ -22,6 +24,7 @@ impl Default for Config {
         Self {
             room: None,
             source: None,
+            mute_here: true,
             players: Vec::new(),
             buffer_ms: 300,
             sonos: ClientConfig::default(),

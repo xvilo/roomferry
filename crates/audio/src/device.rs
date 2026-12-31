@@ -1,10 +1,19 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Whatever output the system is using, followed when it changes.
+    System,
+    /// Sound sent here is not audible on this computer.
+    Virtual,
+    /// A real output such as speakers.
+    Output,
+}
+
 /// Something whose audio can be captured.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     pub id: String,
     pub name: String,
-    /// Sound sent here is not audible on this computer.
-    pub is_virtual: bool,
+    pub kind: Kind,
 }
 
 /// How this OS provides a virtual audio device.
@@ -12,12 +21,22 @@ pub struct Source {
 pub enum Support {
     /// The app creates it on demand.
     BuiltIn,
+    /// Not needed: all sound can be captured without one. A driver can be added.
+    Optional,
     /// A driver has to be installed once.
     NeedsDriver,
 }
 
-/// Known virtual playback devices, best first.
-const VIRTUAL: &[&str] = &[
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverInstall {
+    Ready,
+    NeedsRestart,
+    /// The user has to get it from [`setup_url`].
+    NotAvailable,
+}
+
+/// Virtual devices people install to route audio, best first.
+const ROUTING: &[&str] = &[
     "roomcast",
     "cable input",
     "blackhole 2ch",
@@ -25,16 +44,39 @@ const VIRTUAL: &[&str] = &[
     "vb-audio",
     "voicemeeter",
     "virtual cable",
-    "virtual audio",
-    "steam streaming speakers",
 ];
 
-pub(crate) fn virtual_rank(name: &str) -> Option<usize> {
+/// Virtual devices that come along with other software. Not picked unless asked for.
+const INCIDENTAL: &[&str] = &["virtual audio", "steam streaming speakers"];
+
+fn position(list: &[&str], name: &str) -> Option<usize> {
     let name = name.to_lowercase();
-    VIRTUAL.iter().position(|v| name.contains(v))
+    list.iter().position(|v| name.contains(v))
 }
 
-/// The source to use: `wanted` if it still exists, else the best virtual device.
+pub(crate) fn kind_of(name: &str) -> Kind {
+    if position(ROUTING, name)
+        .or(position(INCIDENTAL, name))
+        .is_some()
+    {
+        Kind::Virtual
+    } else {
+        Kind::Output
+    }
+}
+
+/// Sort key that lists the most useful sources first.
+pub(crate) fn order(source: &Source) -> (usize, String) {
+    let rank = match source.kind {
+        Kind::Virtual => position(ROUTING, &source.name).unwrap_or(ROUTING.len() + 1),
+        Kind::System => ROUTING.len(),
+        Kind::Output => ROUTING.len() + 2,
+    };
+    (rank, source.name.to_lowercase())
+}
+
+/// The source to use: `wanted` if it still exists, else an installed virtual cable,
+/// else the system's own sound.
 pub fn prefer<'a>(sources: &'a [Source], wanted: Option<&str>) -> Option<&'a Source> {
     sources
         .iter()
@@ -42,8 +84,8 @@ pub fn prefer<'a>(sources: &'a [Source], wanted: Option<&str>) -> Option<&'a Sou
         .or_else(|| {
             sources
                 .iter()
-                .filter(|s| s.is_virtual)
-                .min_by_key(|s| virtual_rank(&s.name).unwrap_or(usize::MAX))
+                .filter(|s| s.kind != Kind::Output)
+                .min_by_key(|s| order(s))
         })
 }
 
@@ -64,23 +106,31 @@ mod tests {
         Source {
             id: name.into(),
             name: name.into(),
-            is_virtual: virtual_rank(name).is_some(),
+            kind: kind_of(name),
         }
     }
 
     #[test]
-    fn prefers_saved_then_best_virtual() {
+    fn prefers_saved_then_cable_then_system() {
+        let system = Source {
+            id: "system".into(),
+            name: "This computer".into(),
+            kind: Kind::System,
+        };
+        let speakers = source("Speakers (Realtek)");
+        let steam = source("Speakers (Steam Streaming Speakers)");
+        let cable = source("CABLE Input (VB-Audio Virtual Cable)");
         let all = [
-            source("Speakers (Realtek)"),
-            source("Speakers (Steam Streaming Speakers)"),
-            source("CABLE Input (VB-Audio Virtual Cable)"),
+            speakers.clone(),
+            steam.clone(),
+            system.clone(),
+            cable.clone(),
         ];
-        assert_eq!(prefer(&all, None).unwrap().name, all[2].name);
-        assert_eq!(
-            prefer(&all, Some("Speakers (Realtek)")).unwrap().name,
-            all[0].name
-        );
-        assert_eq!(prefer(&all, Some("gone")).unwrap().name, all[2].name);
+        assert_eq!(prefer(&all, None), Some(&cable));
+        assert_eq!(prefer(&all, Some(&speakers.id)), Some(&speakers));
+        assert_eq!(prefer(&all, Some("gone")), Some(&cable));
+        // A clean Windows, with or without Steam.
+        assert_eq!(prefer(&all[..3], None), Some(&system));
         assert_eq!(prefer(&all[..1], None), None);
     }
 }

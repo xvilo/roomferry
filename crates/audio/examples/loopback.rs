@@ -11,14 +11,14 @@ fn main() -> anyhow::Result<()> {
     };
 
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use roomcast_audio::{Server, Stream, prefer, sources};
+    use roomcast_audio::{Kind, Server, Stream, prefer, sources};
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let all = sources()?;
     for s in &all {
         println!(
             "{} {}",
-            if s.is_virtual {
+            if s.kind == Kind::Virtual {
                 "[virtual]"
             } else {
                 "         "
@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
     }
     let source = prefer(&all, None).ok_or_else(|| anyhow::anyhow!("no virtual device"))?;
     let server = Server::start(Duration::ZERO)?;
-    let stream = Stream::start(source, &server)?;
+    let stream = Stream::start(source, &server, false)?;
 
     let device = cpal::default_host()
         .device_by_id(&source.id.parse()?)

@@ -7,7 +7,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use roomcast_audio::{Server, Source, Stream, VirtualDevice, prefer};
+use roomcast_audio::{DriverInstall, Server, Source, Stream, VirtualDevice, prefer};
 use roomcast_sonos::{
     Backend, CloudBackend, Error, Group, LocalBackend, PendingLogin, PlayState, Tokens,
 };
@@ -47,7 +47,9 @@ pub enum Command {
     RouteSystemAudio,
     /// Install the bundled audio driver, or open the page of one.
     InstallDriver,
-    DriverInstalled(Result<bool, String>),
+    DriverInstalled(Result<DriverInstall, String>),
+    /// Silence this computer while streaming.
+    SetMuteHere(bool),
     SignIn,
     FinishSignIn(String),
     CancelSignIn,
@@ -99,6 +101,9 @@ pub struct Snapshot {
     pub selected: Option<String>,
     pub sources: Vec<Source>,
     pub source: Option<Source>,
+    /// Id of the output the system plays to.
+    pub default_output: Option<String>,
+    pub mute_here: bool,
     pub streaming: Streaming,
     pub level: f32,
     pub login: Login,
@@ -188,6 +193,7 @@ impl Worker {
             state.notice = Some(format!("Settings file ignored: {e}"));
             Config::default()
         });
+        state.mute_here = config.mute_here;
         Self {
             commands,
             shared,
@@ -217,6 +223,7 @@ impl Worker {
             self.use_cloud(tokens);
         }
         self.update_login_state();
+        roomcast_audio::recover_mute();
         match VirtualDevice::create() {
             Ok(device) => self.device = Some(device),
             Err(e) => self.state.notice = Some(format!("Could not create the audio device: {e}")),
@@ -302,12 +309,29 @@ impl Worker {
                 Ok(())
             }
             Command::DriverInstalled(Ok(installed)) => {
-                if installed {
-                    // coreaudiod restarts to load the driver.
-                    std::thread::sleep(Duration::from_secs(2));
-                    self.refresh_sources();
-                } else {
-                    self.state.open_url = Some(roomcast_audio::setup_url().into());
+                match installed {
+                    DriverInstall::Ready => {
+                        // coreaudiod restarts to load the driver.
+                        std::thread::sleep(Duration::from_secs(2));
+                        self.refresh_sources();
+                    }
+                    DriverInstall::NeedsRestart => {
+                        self.refresh_sources();
+                        self.state.notice =
+                            Some("Restart Windows to finish installing VB-Cable.".into());
+                    }
+                    DriverInstall::NotAvailable => {
+                        self.state.open_url = Some(roomcast_audio::setup_url().into());
+                    }
+                }
+                Ok(())
+            }
+            Command::SetMuteHere(mute) => {
+                self.config.mute_here = mute;
+                self.state.mute_here = mute;
+                Config::update(|c| c.mute_here = mute);
+                if let Some(live) = &mut self.live {
+                    live.stream.set_mute_here(mute);
                 }
                 Ok(())
             }
@@ -409,6 +433,7 @@ impl Worker {
             }
         }
         self.check_still_ours();
+        self.state.default_output = roomcast_audio::default_output();
         self.next_poll = Instant::now() + Duration::from_secs(interval);
     }
 
@@ -568,7 +593,7 @@ impl Worker {
             .coordinator()
             .and_then(|p| p.ip.as_ref()?.parse().ok());
         let url = server.url_for(ip).map_err(text)?;
-        let stream = Stream::start(&source, server).map_err(text)?;
+        let stream = Stream::start(&source, server, self.config.mute_here).map_err(text)?;
         self.state.streaming = Streaming::Connecting;
         self.publish();
         if let Err(e) = self.backend().play_stream(&group, &url, TITLE) {
@@ -626,12 +651,13 @@ impl Worker {
     }
 
     fn watch_stream(&mut self) {
+        let capturing = self.live.as_mut().is_some_and(|l| l.stream.keep_alive());
         let (Some(live), Some(server)) = (&self.live, &self.server) else {
             return;
         };
         // Quantised so that tiny changes don't redraw the window.
         self.state.level = (live.stream.take_level().sqrt() * 50.0).round() / 50.0;
-        if live.stream.failed() {
+        if !capturing {
             self.stop();
             self.refresh_sources();
             self.state.notice = Some("The audio device stopped working. Start again.".into());
