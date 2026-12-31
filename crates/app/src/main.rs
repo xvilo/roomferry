@@ -16,6 +16,7 @@ use std::{
 
 use engine::Engine;
 use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, QuitMode};
+use single_instance::Request;
 use tray::{Tray, TrayAction};
 
 struct Shell {
@@ -29,12 +30,23 @@ fn main() {
         env_logger::Env::default().default_filter_or("warn,roomcast=info"),
     )
     .init();
+    // The installer uses this before it replaces or removes the exe.
+    if std::env::args().any(|a| a == "--quit") {
+        single_instance::quit_running();
+        return;
+    }
+    // Used when starting with Windows: only the tray icon, no pop-up.
+    let background = std::env::args().any(|a| a == "--background");
     let (actions, on_action) = async_channel::unbounded();
     let relay = actions.clone();
-    if !single_instance::claim(move || {
-        let _ = relay.try_send(TrayAction::Open);
+    let request = (!background).then_some(Request::Open);
+    if !single_instance::claim(request, move |request| {
+        let _ = relay.try_send(match request {
+            Request::Open => TrayAction::Open,
+            Request::Quit => TrayAction::Quit,
+        });
     }) {
-        log::info!("already running; asked it to open");
+        log::info!("already running");
         return;
     }
     gpui_platform::application()
@@ -45,6 +57,7 @@ fn main() {
             let mut tray = Tray::new(cx, actions)
                 .inspect_err(|e| log::error!("no tray icon: {e}"))
                 .ok();
+            let has_tray = tray.is_some();
             let state = cx.new(|_| engine.snapshot());
             let shell = Rc::new(RefCell::new(Shell {
                 engine: engine.clone(),
@@ -74,9 +87,17 @@ fn main() {
             .detach();
 
             // Tray to UI. Open once at launch so the app is easy to find.
+            let first = (!background || !has_tray).then_some(TrayAction::Open);
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let mut action = TrayAction::Open;
+                let mut next = first;
                 loop {
+                    let action = match next.take() {
+                        Some(action) => action,
+                        None => match on_action.recv().await {
+                            Ok(action) => action,
+                            Err(_) => return,
+                        },
+                    };
                     match action {
                         TrayAction::Quit => {
                             let engine = shell.borrow().engine.clone();
@@ -89,10 +110,6 @@ fn main() {
                         TrayAction::Toggle | TrayAction::Open => {
                             toggle(&shell, &state, matches!(action, TrayAction::Open), cx).await;
                         }
-                    }
-                    match on_action.recv().await {
-                        Ok(next) => action = next,
-                        Err(_) => return,
                     }
                 }
             })

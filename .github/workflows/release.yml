@@ -1,0 +1,110 @@
+# Pushing a tag such as v0.1.0 builds the Windows installer and drafts a release.
+# Nobody sees the draft until you publish it. See docs/releasing.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: # builds the installer without making a release
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TARGET_DIR: C:\t
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # lets Azure recognise this workflow, so no password is stored
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME, but Cargo.toml says $version" }
+      - run: rustup show
+      - run: cargo test --workspace --locked
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: ./scripts/windows/package.ps1 stage
+        shell: pwsh
+
+      # Signing is off until the repository variable SIGNING is set to "azure".
+      - uses: azure/login@v3
+        if: vars.SIGNING == 'azure'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the app
+        uses: azure/artifact-signing-action@v2
+        if: vars.SIGNING == 'azure'
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\stage
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - run: ./scripts/windows/package.ps1 installer
+        shell: pwsh
+
+      - name: Sign the installer
+        uses: azure/artifact-signing-action@v2
+        if: vars.SIGNING == 'azure'
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\release
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Check the signatures
+        if: vars.SIGNING == 'azure'
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem dist\stage\*.exe, dist\release\*.exe) {
+            $signature = Get-AuthenticodeSignature $file
+            "$($file.Name): $($signature.Status), $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') { throw "$($file.Name) is not signed" }
+          }
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem dist\release\*.exe | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          }
+          [IO.File]::WriteAllText("$PWD\dist\release\SHA256SUMS.txt", ($lines -join "`n") + "`n")
+          $lines
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/release/*
+          if-no-files-found: error
+
+  draft:
+    needs: windows
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: release
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes release/*
+        env:
+          GH_TOKEN: ${{ github.token }}

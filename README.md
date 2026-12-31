@@ -50,7 +50,7 @@ cargo run --release -p roomcast
   libx11-xcb-dev`.
 - macOS: `scripts/macos/bundle.sh` builds `dist/Roomcast.app` with the driver inside.
 - Windows: if linking fails with `LNK1104`, the path is too long; set
-  `CARGO_TARGET_DIR` to a short one.
+  `CARGO_TARGET_DIR` to a short one. [Releasing](docs/releasing.md) covers the installer.
 
 ## Develop without disturbing anyone
 
@@ -75,8 +75,17 @@ cargo run -p roomcast-audio --example loopback
 | `crates/app` | Tray icon, pop-up and the engine connecting the two |
 | `crates/driver-macos` | Core Audio plug-in behind the macOS device |
 
+## Command line
+
+`--background` starts with only the tray icon, as the installer's sign-in option does.
+`--quit` closes the running copy, after stopping playback and unmuting the computer.
+
 ## Settings
 
 `roomcast/config.json` in the user configuration folder. `players` lists speaker
 addresses for networks that block discovery. `buffer_ms` adds buffering if playback
 stutters. `sonos` holds [sign-in credentials](docs/sonos-login.md).
+
+## Licence
+
+[MIT](LICENSE)

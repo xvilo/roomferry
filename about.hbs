@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Roomcast: third-party licences</title>
+<style>body{font:15px system-ui;max-width:50rem;margin:2rem auto;padding:0 1rem}pre{white-space:pre-wrap;font-size:13px}</style>
+<h1>Third-party licences</h1>
+<p>Roomcast includes the open-source packages below. Their source code is available at the linked pages.</p>
+{{#each licenses}}
+<h2>{{name}}</h2>
+<ul>{{#each used_by}}
+<li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a>{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</html>
