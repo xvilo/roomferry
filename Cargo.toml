@@ -22,3 +22,7 @@ opt-level = 1
 [profile.release]
 lto = "thin"
 strip = true
+
+[workspace.lints.clippy]
+# `chunks_exact` reads better for interleaved audio.
+chunks_exact_to_as_chunks = "allow"

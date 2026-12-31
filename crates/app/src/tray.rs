@@ -31,7 +31,11 @@ impl Tray {
         let from_menu = actions.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let quit = event.id == quit_id;
-            let _ = from_menu.try_send(if quit { TrayAction::Quit } else { TrayAction::Open });
+            let _ = from_menu.try_send(if quit {
+                TrayAction::Quit
+            } else {
+                TrayAction::Open
+            });
         })));
         TrayIconEvent::set_event_handler(Some(move |event| {
             if let TrayIconEvent::Click {
@@ -83,7 +87,9 @@ fn draw(color: u32) -> anyhow::Result<Icon> {
         let body = (8.0..12.0).contains(&x) && dy < 3.5;
         let cone = (11.0..17.0).contains(&x) && dy < 3.5 + (x - 11.0) * 0.75;
         let r = ((x - 16.0).powi(2) + (y - 16.0).powi(2)).sqrt();
-        let wave = x > 18.0 && dy < (x - 16.0) * 0.9 && ((3.8..5.6).contains(&r) || (7.6..9.4).contains(&r));
+        let wave = x > 18.0
+            && dy < (x - 16.0) * 0.9
+            && ((3.8..5.6).contains(&r) || (7.6..9.4).contains(&r));
         body || cone || wave
     };
     let tile = |x: f32, y: f32| {

@@ -25,8 +25,10 @@ struct Shell {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,roomcast=info"))
-        .init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,roomcast=info"),
+    )
+    .init();
     let (actions, on_action) = async_channel::unbounded();
     let relay = actions.clone();
     if !single_instance::claim(move || {
@@ -44,7 +46,11 @@ fn main() {
                 .inspect_err(|e| log::error!("no tray icon: {e}"))
                 .ok();
             let state = cx.new(|_| engine.snapshot());
-            let shell = Rc::new(RefCell::new(Shell { engine: engine.clone(), popup: None, closed_at: None }));
+            let shell = Rc::new(RefCell::new(Shell {
+                engine: engine.clone(),
+                popup: None,
+                closed_at: None,
+            }));
 
             // Engine to UI.
             let model = state.clone();
@@ -74,7 +80,9 @@ fn main() {
                     match action {
                         TrayAction::Quit => {
                             let engine = shell.borrow().engine.clone();
-                            cx.background_executor().spawn(async move { engine.shutdown() }).await;
+                            cx.background_executor()
+                                .spawn(async move { engine.shutdown() })
+                                .await;
                             cx.update(|cx| cx.quit());
                             return;
                         }
@@ -108,8 +116,10 @@ async fn toggle(
         return;
     }
     // Clicking the tray icon first deactivates, and so closes, an open pop-up.
-    let just_closed =
-        shell.borrow().closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(300));
+    let just_closed = shell
+        .borrow()
+        .closed_at
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(300));
     if just_closed && !keep_open {
         return;
     }

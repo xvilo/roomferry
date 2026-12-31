@@ -4,7 +4,10 @@
 use std::{
     io::Read,
     process::{Child, Command, Stdio},
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::{Context, bail};
@@ -25,9 +28,17 @@ impl Drop for Guard {
 }
 
 fn pactl(args: &[&str]) -> anyhow::Result<String> {
-    let output = Command::new("pactl").env("LC_ALL", "C").args(args).output().context(MISSING)?;
+    let output = Command::new("pactl")
+        .env("LC_ALL", "C")
+        .args(args)
+        .output()
+        .context(MISSING)?;
     if !output.status.success() {
-        bail!("pactl {}: {}", args[0], String::from_utf8_lossy(&output.stderr).trim());
+        bail!(
+            "pactl {}: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -56,7 +67,9 @@ impl VirtualDevice {
             &format!("rate={RATE}"),
             "channels=2",
         ])?;
-        Ok(Self { module: Some(module.trim().to_owned()) })
+        Ok(Self {
+            module: Some(module.trim().to_owned()),
+        })
     }
 }
 
@@ -66,6 +79,11 @@ impl Drop for VirtualDevice {
             let _ = pactl(&["unload-module", module]);
         }
     }
+}
+
+/// Nothing to install; the sink is created on demand.
+pub fn install_driver() -> anyhow::Result<bool> {
+    Ok(true)
 }
 
 pub fn sources() -> anyhow::Result<Vec<Source>> {
@@ -78,7 +96,11 @@ pub fn sources() -> anyhow::Result<Vec<Source>> {
         } else if let Some(name) = line.strip_prefix("Description: ")
             && let Some(id) = id.take()
         {
-            sources.push(Source { is_virtual: id == SINK, id, name: name.to_owned() });
+            sources.push(Source {
+                is_virtual: id == SINK,
+                id,
+                name: name.to_owned(),
+            });
         }
     }
     sources.sort_by_key(|s| (!s.is_virtual, s.name.clone()));
@@ -92,7 +114,12 @@ pub fn route_system_audio(source: &Source) -> anyhow::Result<()> {
 
 pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Capture> {
     let mut child = Command::new("parec")
-        .args(["--format=s16le", "--channels=2", "--latency-msec=20", "--client-name=Roomcast"])
+        .args([
+            "--format=s16le",
+            "--channels=2",
+            "--latency-msec=20",
+            "--client-name=Roomcast",
+        ])
         .arg(format!("--rate={RATE}"))
         .arg(format!("--device={}.monitor", source.id))
         .stdout(Stdio::piped())
@@ -115,5 +142,10 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
         }
         ended.store(true, Ordering::Relaxed);
     });
-    Ok(Capture { rate: RATE, channels: 2, failed, _guard: Guard(child) })
+    Ok(Capture {
+        rate: RATE,
+        channels: 2,
+        failed,
+        _guard: Guard(child),
+    })
 }

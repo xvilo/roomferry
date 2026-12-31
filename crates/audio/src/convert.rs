@@ -13,7 +13,10 @@ pub struct Converter {
 
 impl Converter {
     pub fn new(rate: u32, channels: usize) -> Self {
-        Self { channels, resampler: (rate != RATE).then(|| Resampler::new(rate)) }
+        Self {
+            channels,
+            resampler: (rate != RATE).then(|| Resampler::new(rate)),
+        }
     }
 
     pub fn convert(&mut self, input: &[f32]) -> Vec<i16> {
@@ -21,7 +24,12 @@ impl Converter {
         let to_i16 = |s: f32| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
         match &mut self.resampler {
             None => frames.flatten().map(to_i16).collect(),
-            Some(r) => r.process(frames).into_iter().flatten().map(to_i16).collect(),
+            Some(r) => r
+                .process(frames)
+                .into_iter()
+                .flatten()
+                .map(to_i16)
+                .collect(),
         }
     }
 }
@@ -72,14 +80,20 @@ impl Resampler {
                     } else {
                         (PI * x * cutoff).sin() / (PI * x * cutoff)
                     };
-                    let window = 0.42 + 0.5 * (PI * x / half).cos() + 0.08 * (2.0 * PI * x / half).cos();
+                    let window =
+                        0.42 + 0.5 * (PI * x / half).cos() + 0.08 * (2.0 * PI * x / half).cos();
                     sinc * window.max(0.0)
                 })
                 .collect();
             let sum: f64 = row.iter().sum();
             table.extend(row.iter().map(|c| (c / sum) as f32));
         }
-        Self { step, position: 0.0, history: vec![[0.0; 2]; TAPS - 1], table }
+        Self {
+            step,
+            position: 0.0,
+            history: vec![[0.0; 2]; TAPS - 1],
+            table,
+        }
     }
 
     fn process(&mut self, input: impl Iterator<Item = [f32; 2]>) -> Vec<[f32; 2]> {
@@ -114,8 +128,15 @@ mod tests {
             .flat_map(|i| [(2.0 * PI * hz * i as f64 / rate as f64).sin() as f32 * 0.5; 2])
             .collect();
         let mut converter = Converter::new(rate, 2);
-        let out: Vec<i16> = input.chunks(2 * 441).flat_map(|p| converter.convert(p)).collect();
-        assert!((out.len() as i64 / 2 - RATE as i64).abs() < 40, "wrong length {}", out.len() / 2);
+        let out: Vec<i16> = input
+            .chunks(2 * 441)
+            .flat_map(|p| converter.convert(p))
+            .collect();
+        assert!(
+            (out.len() as i64 / 2 - RATE as i64).abs() < 40,
+            "wrong length {}",
+            out.len() / 2
+        );
         // The filter looks `TAPS / 2` input frames ahead of its history padding.
         let delay = TAPS as f64 / 2.0;
         out.chunks_exact(2)
@@ -138,7 +159,10 @@ mod tests {
 
     #[test]
     fn passthrough_and_downmix() {
-        assert_eq!(Converter::new(RATE, 2).convert(&[1.0, -1.0]), [32767, -32767]);
+        assert_eq!(
+            Converter::new(RATE, 2).convert(&[1.0, -1.0]),
+            [32767, -32767]
+        );
         assert_eq!(Converter::new(RATE, 1).convert(&[0.5]), [16384, 16384]);
         // Sixteen-channel cables carry stereo in the first two channels.
         let mut wide = [0.0; 16];

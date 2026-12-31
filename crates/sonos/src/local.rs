@@ -23,7 +23,13 @@ impl LocalBackend {
     pub fn new(fixed: Vec<String>) -> Self {
         let fixed = fixed
             .into_iter()
-            .map(|h| if h.contains(':') { h } else { format!("{h}:1400") })
+            .map(|h| {
+                if h.contains(':') {
+                    h
+                } else {
+                    format!("{h}:1400")
+                }
+            })
             .collect();
         Self {
             agent: crate::agent(4000),
@@ -40,7 +46,10 @@ impl LocalBackend {
         }
         self.fixed
             .iter()
-            .map(|host| Found { host: host.clone(), household: String::new() })
+            .map(|host| Found {
+                host: host.clone(),
+                household: String::new(),
+            })
             .collect()
     }
 
@@ -54,13 +63,25 @@ impl LocalBackend {
     fn av(&self, player: &str, action: &str, args: &[(&str, &str)]) -> Result<soap::Reply> {
         let mut all = vec![("InstanceID", "0")];
         all.extend_from_slice(args);
-        call(&self.agent, self.host(player)?, Service::AvTransport, action, &all)
+        call(
+            &self.agent,
+            self.host(player)?,
+            Service::AvTransport,
+            action,
+            &all,
+        )
     }
 
     fn volume(&self, player: &str, action: &str, args: &[(&str, &str)]) -> Result<soap::Reply> {
         let mut all = vec![("InstanceID", "0")];
         all.extend_from_slice(args);
-        call(&self.agent, self.host(player)?, Service::GroupRenderingControl, action, &all)
+        call(
+            &self.agent,
+            self.host(player)?,
+            Service::GroupRenderingControl,
+            action,
+            &all,
+        )
     }
 
     fn topology(&self, found: &Found) -> Result<Vec<Group>> {
@@ -110,9 +131,10 @@ impl Backend for LocalBackend {
                 // Any one player describes its whole household.
                 let host_ip = found.host.split(':').next();
                 if self.fixed.is_empty()
-                    && groups.iter().flat_map(|g| &g.members).any(|p| {
-                        p.ip.as_deref() == host_ip || p.household == found.household
-                    })
+                    && groups
+                        .iter()
+                        .flat_map(|g| &g.members)
+                        .any(|p| p.ip.as_deref() == host_ip || p.household == found.household)
                 {
                     known.push(found.clone());
                     continue;
@@ -172,13 +194,21 @@ impl Backend for LocalBackend {
         // The snapshot keeps the balance between rooms when the group volume moves.
         self.volume(&group.coordinator, "SnapshotGroupVolume", &[])?;
         let volume = volume.min(100).to_string();
-        self.volume(&group.coordinator, "SetGroupVolume", &[("DesiredVolume", &volume)])?;
+        self.volume(
+            &group.coordinator,
+            "SetGroupVolume",
+            &[("DesiredVolume", &volume)],
+        )?;
         Ok(())
     }
 
     fn set_muted(&mut self, group: &Group, muted: bool) -> Result<()> {
         let muted = if muted { "1" } else { "0" };
-        self.volume(&group.coordinator, "SetGroupMute", &[("DesiredMute", muted)])?;
+        self.volume(
+            &group.coordinator,
+            "SetGroupMute",
+            &[("DesiredMute", muted)],
+        )?;
         Ok(())
     }
 
@@ -187,7 +217,11 @@ impl Backend for LocalBackend {
         if let Ok(media) = self.av(id, "GetMediaInfo", &[]) {
             let uri = media.get("CurrentURI").unwrap_or("");
             // The suffix check skips a stream of ours that an earlier run left behind.
-            if !uri.is_empty() && !uri.ends_with("/roomcast.wav") && uri != url && !uri.starts_with("x-rincon:") {
+            if !uri.is_empty()
+                && !uri.ends_with("/roomcast.wav")
+                && uri != url
+                && !uri.starts_with("x-rincon:")
+            {
                 let meta = media.get("CurrentURIMetaData").unwrap_or("");
                 self.previous.insert(id.clone(), (uri.into(), meta.into()));
             }
@@ -195,7 +229,10 @@ impl Backend for LocalBackend {
         self.av(
             id,
             "SetAVTransportURI",
-            &[("CurrentURI", url), ("CurrentURIMetaData", &didl(url, title))],
+            &[
+                ("CurrentURI", url),
+                ("CurrentURIMetaData", &didl(url, title)),
+            ],
         )?;
         self.av(id, "Play", &[("Speed", "1")])?;
         Ok(())
@@ -277,7 +314,10 @@ fn parse_topology(xml: &str, household: &str) -> Result<Vec<Group>> {
             muted: false,
             state: PlayState::Idle,
         };
-        for member in node.children().filter(|n| n.has_tag_name("ZoneGroupMember")) {
+        for member in node
+            .children()
+            .filter(|n| n.has_tag_name("ZoneGroupMember"))
+        {
             // Hidden members are the second half of a stereo pair, a Sub, a Boost, etc.
             // Surrounds are nested `Satellite` elements and never reach this loop.
             if member.attribute("Invisible") == Some("1") {
@@ -343,12 +383,20 @@ mod household_tests {
     use crate::mock::MockHousehold;
 
     fn group_of<'a>(groups: &'a [Group], room: &str) -> &'a Group {
-        groups.iter().find(|g| g.members.iter().any(|p| p.name == room)).unwrap()
+        groups
+            .iter()
+            .find(|g| g.members.iter().any(|p| p.name == room))
+            .unwrap()
     }
 
     fn player(groups: &[Group], room: &str) -> Player {
         let group = group_of(groups, room);
-        group.members.iter().find(|p| p.name == room).unwrap().clone()
+        group
+            .members
+            .iter()
+            .find(|p| p.name == room)
+            .unwrap()
+            .clone()
     }
 
     #[test]
@@ -359,7 +407,9 @@ mod household_tests {
         assert_eq!(groups.len(), 3);
 
         let (a, b) = (player(&groups, "A"), player(&groups, "B"));
-        sonos.join(&b, group_of(&groups, "B"), group_of(&groups, "A")).unwrap();
+        sonos
+            .join(&b, group_of(&groups, "B"), group_of(&groups, "A"))
+            .unwrap();
         let groups = sonos.groups().unwrap();
         assert_eq!(group_of(&groups, "A").name(), "A + B");
 
@@ -368,8 +418,14 @@ mod household_tests {
         sonos.leave(&a, group_of(&groups, "A")).unwrap();
         let groups = sonos.groups().unwrap();
         assert_eq!(groups.len(), 3);
-        assert_eq!(sonos.is_current(group_of(&groups, "B"), url).unwrap(), Some(true));
-        assert_eq!(sonos.is_current(group_of(&groups, "A"), url).unwrap(), Some(false));
+        assert_eq!(
+            sonos.is_current(group_of(&groups, "B"), url).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            sonos.is_current(group_of(&groups, "A"), url).unwrap(),
+            Some(false)
+        );
     }
 
     #[test]
@@ -383,6 +439,16 @@ mod household_tests {
         assert_eq!(house.uri("A"), url);
         sonos.stop_stream(&groups[0], url).unwrap();
         assert_eq!(house.uri("A"), before);
+    }
+
+    #[test]
+    fn refusal_asks_for_login() {
+        let house = MockHousehold::start(&["A"]).unwrap();
+        house
+            .locked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let result = LocalBackend::new(house.hosts()).groups();
+        assert!(matches!(result, Err(Error::LoginRequired)));
     }
 
     #[test]

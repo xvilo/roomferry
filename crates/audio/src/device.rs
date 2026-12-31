@@ -36,12 +36,15 @@ pub(crate) fn virtual_rank(name: &str) -> Option<usize> {
 
 /// The source to use: `wanted` if it still exists, else the best virtual device.
 pub fn prefer<'a>(sources: &'a [Source], wanted: Option<&str>) -> Option<&'a Source> {
-    sources.iter().find(|s| Some(s.id.as_str()) == wanted).or_else(|| {
-        sources
-            .iter()
-            .filter(|s| s.is_virtual)
-            .min_by_key(|s| virtual_rank(&s.name).unwrap_or(usize::MAX))
-    })
+    sources
+        .iter()
+        .find(|s| Some(s.id.as_str()) == wanted)
+        .or_else(|| {
+            sources
+                .iter()
+                .filter(|s| s.is_virtual)
+                .min_by_key(|s| virtual_rank(&s.name).unwrap_or(usize::MAX))
+        })
 }
 
 /// Where to get a virtual audio driver on this OS.
@@ -58,7 +61,11 @@ mod tests {
     use super::*;
 
     fn source(name: &str) -> Source {
-        Source { id: name.into(), name: name.into(), is_virtual: virtual_rank(name).is_some() }
+        Source {
+            id: name.into(),
+            name: name.into(),
+            is_virtual: virtual_rank(name).is_some(),
+        }
     }
 
     #[test]
@@ -69,7 +76,10 @@ mod tests {
             source("CABLE Input (VB-Audio Virtual Cable)"),
         ];
         assert_eq!(prefer(&all, None).unwrap().name, all[2].name);
-        assert_eq!(prefer(&all, Some("Speakers (Realtek)")).unwrap().name, all[0].name);
+        assert_eq!(
+            prefer(&all, Some("Speakers (Realtek)")).unwrap().name,
+            all[0].name
+        );
         assert_eq!(prefer(&all, Some("gone")).unwrap().name, all[2].name);
         assert_eq!(prefer(&all[..1], None), None);
     }

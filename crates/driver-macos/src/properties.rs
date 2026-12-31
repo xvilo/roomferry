@@ -16,7 +16,10 @@ pub enum Value {
     Text(&'static str),
     Scalar(Vec<u8>),
     /// Callers may ask for fewer elements than exist.
-    List { element: usize, bytes: Vec<u8> },
+    List {
+        element: usize,
+        bytes: Vec<u8>,
+    },
 }
 
 impl Value {
@@ -33,7 +36,10 @@ fn int(v: u32) -> Value {
 }
 
 fn ids(v: &[u32]) -> Value {
-    Value::List { element: 4, bytes: v.iter().flat_map(|v| v.to_ne_bytes()).collect() }
+    Value::List {
+        element: 4,
+        bytes: v.iter().flat_map(|v| v.to_ne_bytes()).collect(),
+    }
 }
 
 /// AudioStreamBasicDescription: packed 32-bit float PCM.
@@ -41,14 +47,26 @@ fn format() -> Vec<u8> {
     let frame = (CHANNELS * 4) as u32;
     let mut b = f64::from(RATE).to_ne_bytes().to_vec();
     let float_packed = 1 | 8;
-    for v in [code(b"lpcm"), float_packed, frame, 1, frame, CHANNELS as u32, 32, 0] {
+    for v in [
+        code(b"lpcm"),
+        float_packed,
+        frame,
+        1,
+        frame,
+        CHANNELS as u32,
+        32,
+        0,
+    ] {
         b.extend(v.to_ne_bytes());
     }
     b
 }
 
 fn rate_range() -> Vec<u8> {
-    [f64::from(RATE); 2].iter().flat_map(|r| r.to_ne_bytes()).collect()
+    [f64::from(RATE); 2]
+        .iter()
+        .flat_map(|r| r.to_ne_bytes())
+        .collect()
 }
 
 /// `None` means the object does not have the property.
@@ -87,7 +105,10 @@ pub fn get(object: u32, selector: u32, scope: u32, running: bool) -> Option<Valu
         (DEVICE, b"saft") => int(0),
         (DEVICE, b"ctrl") => ids(&[]),
         (DEVICE, b"nsrt") => Value::Scalar(f64::from(RATE).to_ne_bytes().into()),
-        (DEVICE, b"nsr#") => Value::List { element: 16, bytes: rate_range() },
+        (DEVICE, b"nsr#") => Value::List {
+            element: 16,
+            bytes: rate_range(),
+        },
         (DEVICE, b"hidn") => int(0),
         (DEVICE, b"dch2") => {
             Value::Scalar([1u32, 2].iter().flat_map(|c| c.to_ne_bytes()).collect())
@@ -114,7 +135,10 @@ pub fn get(object: u32, selector: u32, scope: u32, running: bool) -> Option<Valu
         (INPUT | OUTPUT, b"sfma" | b"pfta") => {
             // AudioStreamRangedDescription: a format plus its rate range.
             let bytes = [format(), rate_range()].concat();
-            Value::List { element: bytes.len(), bytes }
+            Value::List {
+                element: bytes.len(),
+                bytes,
+            }
         }
         _ => return None,
     })
@@ -149,8 +173,14 @@ mod tests {
     #[test]
     fn streams_depend_on_scope() {
         assert_eq!(size(DEVICE, b"stm#", SCOPE_GLOBAL), 8);
-        assert_eq!(get(DEVICE, code(b"stm#"), SCOPE_INPUT, false), Some(ids(&[INPUT])));
-        assert_eq!(get(DEVICE, code(b"stm#"), SCOPE_OUTPUT, false), Some(ids(&[OUTPUT])));
+        assert_eq!(
+            get(DEVICE, code(b"stm#"), SCOPE_INPUT, false),
+            Some(ids(&[INPUT]))
+        );
+        assert_eq!(
+            get(DEVICE, code(b"stm#"), SCOPE_OUTPUT, false),
+            Some(ids(&[OUTPUT]))
+        );
         assert_eq!(get(DEVICE, code(b"dflt"), SCOPE_INPUT, false), Some(int(0)));
     }
 

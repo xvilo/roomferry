@@ -38,7 +38,9 @@ pub struct Tokens {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn encode(s: &str) -> String {
@@ -82,11 +84,16 @@ pub struct PendingLogin {
 impl PendingLogin {
     pub fn new(config: ClientConfig) -> Result<Self> {
         if !config.is_complete() {
-            return Err(Error::Invalid("Sonos developer credentials are not set up".into()));
+            return Err(Error::Invalid(
+                "Sonos developer credentials are not set up".into(),
+            ));
         }
         let mut random = [0u8; 24];
         getrandom::fill(&mut random).map_err(|e| Error::Invalid(e.to_string()))?;
-        Ok(Self { config, state: URL_SAFE_NO_PAD.encode(random) })
+        Ok(Self {
+            config,
+            state: URL_SAFE_NO_PAD.encode(random),
+        })
     }
 
     pub fn authorize_url(&self) -> String {
@@ -123,11 +130,15 @@ impl PendingLogin {
             })
         };
         if let Some(error) = get("error") {
-            return Err(Error::Invalid(format!("Sonos declined the sign-in: {error}")));
+            return Err(Error::Invalid(format!(
+                "Sonos declined the sign-in: {error}"
+            )));
         }
         // Guards against a code from someone else's login being injected.
         if get("state").as_deref() != Some(&self.state) {
-            return Err(Error::Invalid("that address is not from this sign-in".into()));
+            return Err(Error::Invalid(
+                "that address is not from this sign-in".into(),
+            ));
         }
         get("code").ok_or_else(|| Error::Invalid("that address has no sign-in code".into()))
     }
@@ -137,14 +148,21 @@ fn request_tokens(config: &ClientConfig, body: &str, old_refresh: Option<&str>) 
     let basic = STANDARD.encode(format!("{}:{}", config.client_id, config.client_secret));
     let mut response = crate::agent(15_000)
         .post(TOKEN)
-        .header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded;charset=utf-8",
+        )
         .header("Authorization", format!("Basic {basic}"))
         .send(body)?;
     let status = response.status().as_u16();
     match status {
         200 => {}
         400 | 401 | 403 => return Err(Error::LoginRequired),
-        _ => return Err(Error::Protocol(format!("sign-in failed with HTTP {status}"))),
+        _ => {
+            return Err(Error::Protocol(format!(
+                "sign-in failed with HTTP {status}"
+            )));
+        }
     }
     let reply: Value = response.body_mut().read_json()?;
     let text = |k: &str| reply[k].as_str().map(str::to_owned);
@@ -174,12 +192,19 @@ impl CloudBackend {
         tokens: Tokens,
         on_refresh: impl Fn(&Tokens) + Send + 'static,
     ) -> Self {
-        Self { agent: crate::agent(10_000), config, tokens, on_refresh: Box::new(on_refresh) }
+        Self {
+            agent: crate::agent(10_000),
+            config,
+            tokens,
+            on_refresh: Box::new(on_refresh),
+        }
     }
 
     fn refresh(&mut self) -> Result<()> {
-        let body =
-            format!("grant_type=refresh_token&refresh_token={}", encode(&self.tokens.refresh_token));
+        let body = format!(
+            "grant_type=refresh_token&refresh_token={}",
+            encode(&self.tokens.refresh_token)
+        );
         self.tokens = request_tokens(&self.config, &body, Some(&self.tokens.refresh_token))?;
         (self.on_refresh)(&self.tokens);
         Ok(())
@@ -194,7 +219,11 @@ impl CloudBackend {
             let url = format!("{API}{path}");
             let auth = format!("Bearer {}", self.tokens.access_token);
             let mut response = match &body {
-                Some(body) => self.agent.post(url).header("Authorization", auth).send_json(body)?,
+                Some(body) => self
+                    .agent
+                    .post(url)
+                    .header("Authorization", auth)
+                    .send_json(body)?,
                 None => self.agent.get(url).header("Authorization", auth).call()?,
             };
             let status = response.status().as_u16();
@@ -208,7 +237,9 @@ impl CloudBackend {
                 200..=299 => Ok(reply),
                 401 | 403 => Err(Error::LoginRequired),
                 _ => Err(Error::Protocol(
-                    reply["errorCode"].as_str().map_or(format!("HTTP {status}"), Into::into),
+                    reply["errorCode"]
+                        .as_str()
+                        .map_or(format!("HTTP {status}"), Into::into),
                 )),
             };
         }
@@ -244,12 +275,20 @@ fn parse_groups(reply: &Value, household: &str) -> Vec<Group> {
         .into_iter()
         .flatten()
         .map(|g| {
-            let ids: Vec<_> =
-                g["playerIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let ids: Vec<_> = g["playerIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
             let mut group = Group {
                 id: str_of(&g["id"]),
                 coordinator: str_of(&g["coordinatorId"]),
-                members: players.iter().filter(|p| ids.contains(&p.id.as_str())).cloned().collect(),
+                members: players
+                    .iter()
+                    .filter(|p| ids.contains(&p.id.as_str()))
+                    .cloned()
+                    .collect(),
                 volume: None,
                 muted: false,
                 state: match g["playbackState"].as_str() {
@@ -318,7 +357,10 @@ impl Backend for CloudBackend {
             .as_str()
             .ok_or_else(|| Error::Protocol("no playback session".into()))?;
         self.api(
-            &format!("/playbackSessions/{}/playbackSession/loadStreamUrl", encode(session)),
+            &format!(
+                "/playbackSessions/{}/playbackSession/loadStreamUrl",
+                encode(session)
+            ),
             Some(json!({
                 "streamUrl": url,
                 "playOnCompletion": true,
@@ -363,7 +405,11 @@ mod tests {
         let login = pending();
         let good = format!("https://example.com/cb?state={}&code=a%2Fb", login.state);
         assert_eq!(login.code_from(&good).unwrap(), "a/b");
-        assert!(login.code_from("https://example.com/cb?state=nope&code=x").is_err());
+        assert!(
+            login
+                .code_from("https://example.com/cb?state=nope&code=x")
+                .is_err()
+        );
         assert!(login.code_from("https://example.com/cb?code=x").is_err());
     }
 

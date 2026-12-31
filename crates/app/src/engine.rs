@@ -29,11 +29,25 @@ pub enum Command {
     SetSource(String),
     Start,
     Stop,
-    Join { player: String, group: String },
-    Leave { player: String },
-    Volume { group: String, volume: u8 },
-    Mute { group: String, muted: bool },
+    Join {
+        player: String,
+        group: String,
+    },
+    Leave {
+        player: String,
+    },
+    Volume {
+        group: String,
+        volume: u8,
+    },
+    Mute {
+        group: String,
+        muted: bool,
+    },
     RouteSystemAudio,
+    /// Install the bundled audio driver, or open the page of one.
+    InstallDriver,
+    DriverInstalled(Result<bool, String>),
     SignIn,
     FinishSignIn(String),
     CancelSignIn,
@@ -105,7 +119,10 @@ impl Engine {
         let (commands, rx) = unbounded();
         let (changed, on_change) = async_channel::bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
-        let engine = Self { commands: commands.clone(), snapshot: snapshot.clone() };
+        let engine = Self {
+            commands: commands.clone(),
+            snapshot: snapshot.clone(),
+        };
         std::thread::Builder::new()
             .name("engine".into())
             .spawn(move || Worker::new(commands, snapshot, changed).run(&rx))
@@ -190,7 +207,13 @@ impl Worker {
     }
 
     fn run(mut self, commands: &Receiver<Command>) {
-        if let Some(tokens) = self.config.sonos.is_complete().then(secrets::load).flatten() {
+        if let Some(tokens) = self
+            .config
+            .sonos
+            .is_complete()
+            .then(secrets::load)
+            .flatten()
+        {
             self.use_cloud(tokens);
         }
         self.update_login_state();
@@ -210,7 +233,7 @@ impl Worker {
             for command in coalesce(pending) {
                 if let Command::Shutdown(done) = command {
                     self.stop();
-                    drop(self.device.take());
+                    self.device = None;
                     let _ = done.send(());
                     return;
                 }
@@ -269,6 +292,26 @@ impl Worker {
                 Some(source) => roomcast_audio::route_system_audio(source).map_err(text),
                 None => Ok(()),
             },
+            Command::InstallDriver => {
+                // Waits for a password prompt, so keep it off this thread.
+                let commands = self.commands.clone();
+                std::thread::spawn(move || {
+                    let result = roomcast_audio::install_driver().map_err(text);
+                    let _ = commands.send(Command::DriverInstalled(result));
+                });
+                Ok(())
+            }
+            Command::DriverInstalled(Ok(installed)) => {
+                if installed {
+                    // coreaudiod restarts to load the driver.
+                    std::thread::sleep(Duration::from_secs(2));
+                    self.refresh_sources();
+                } else {
+                    self.state.open_url = Some(roomcast_audio::setup_url().into());
+                }
+                Ok(())
+            }
+            Command::DriverInstalled(Err(e)) => Err(format!("Driver not installed: {e}")),
             Command::SignIn => self.sign_in(),
             Command::FinishSignIn(address) => self.finish_sign_in(&address),
             Command::CancelSignIn => {
@@ -383,7 +426,11 @@ impl Worker {
     }
 
     fn group_with(&self, player: &str) -> Option<Group> {
-        self.state.groups.iter().find(|g| g.contains(player)).cloned()
+        self.state
+            .groups
+            .iter()
+            .find(|g| g.contains(player))
+            .cloned()
     }
 
     fn with_group(
@@ -397,8 +444,13 @@ impl Worker {
     }
 
     fn select(&mut self, player: &str) -> Result<(), String> {
-        let group = self.group_with(player).ok_or("That room is no longer available.")?;
-        let moved = self.live.as_ref().is_some_and(|l| l.room != group.coordinator);
+        let group = self
+            .group_with(player)
+            .ok_or("That room is no longer available.")?;
+        let moved = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.room != group.coordinator);
         self.state.selected = Some(group.coordinator.clone());
         self.config.room = self.state.selected.clone();
         let room = self.config.room.clone();
@@ -411,13 +463,20 @@ impl Worker {
     }
 
     fn join(&mut self, player: &str, group: &str) -> Result<(), String> {
-        let from = self.group_with(player).ok_or("That room is no longer available.")?;
+        let from = self
+            .group_with(player)
+            .ok_or("That room is no longer available.")?;
         let to = self.state.groups.iter().find(|g| g.id == group).cloned();
         let to = to.ok_or("That group just changed; try again.")?;
         if from.id == to.id {
             return Ok(());
         }
-        let moving = from.members.iter().find(|p| p.id == player).unwrap().clone();
+        let moving = from
+            .members
+            .iter()
+            .find(|p| p.id == player)
+            .unwrap()
+            .clone();
         // Moving the only room we play on: the other group's music wins.
         if from.members.len() == 1 && self.live.as_ref().is_some_and(|l| l.room == player) {
             self.stop();
@@ -429,11 +488,18 @@ impl Worker {
     }
 
     fn leave(&mut self, player: &str) -> Result<(), String> {
-        let from = self.group_with(player).ok_or("That room is no longer available.")?;
+        let from = self
+            .group_with(player)
+            .ok_or("That room is no longer available.")?;
         if from.members.len() < 2 {
             return Ok(());
         }
-        let leaving = from.members.iter().find(|p| p.id == player).unwrap().clone();
+        let leaving = from
+            .members
+            .iter()
+            .find(|p| p.id == player)
+            .unwrap()
+            .clone();
         let result = self.backend().leave(&leaving, &from).map_err(text);
         self.after_regroup(&from, player);
         result
@@ -484,15 +550,23 @@ impl Worker {
             return Ok(());
         }
         self.state.notice = None;
-        let source = self.state.source.clone().ok_or("Choose an audio device first.")?;
+        let source = self
+            .state
+            .source
+            .clone()
+            .ok_or("Choose an audio device first.")?;
         let selected = self.state.selected.clone().ok_or("Choose a room first.")?;
-        let group = self.group_with(&selected).ok_or("That room is no longer available.")?;
+        let group = self
+            .group_with(&selected)
+            .ok_or("That room is no longer available.")?;
         if self.server.is_none() {
             let preroll = Duration::from_millis(self.config.buffer_ms.min(5000));
             self.server = Some(Server::start(preroll).map_err(text)?);
         }
         let server = self.server.as_ref().unwrap();
-        let ip = group.coordinator().and_then(|p| p.ip.as_ref()?.parse().ok());
+        let ip = group
+            .coordinator()
+            .and_then(|p| p.ip.as_ref()?.parse().ok());
         let url = server.url_for(ip).map_err(text)?;
         let stream = Stream::start(&source, server).map_err(text)?;
         self.state.streaming = Streaming::Connecting;
@@ -535,7 +609,9 @@ impl Worker {
         if live.since.elapsed() < Duration::from_secs(3) {
             return;
         }
-        let Some(group) = self.group_with(&room) else { return };
+        let Some(group) = self.group_with(&room) else {
+            return;
+        };
         let ours = self.backend().is_current(&group, &url);
         let Some(live) = &mut self.live else { return };
         match ours {
@@ -550,7 +626,9 @@ impl Worker {
     }
 
     fn watch_stream(&mut self) {
-        let (Some(live), Some(server)) = (&self.live, &self.server) else { return };
+        let (Some(live), Some(server)) = (&self.live, &self.server) else {
+            return;
+        };
         // Quantised so that tiny changes don't redraw the window.
         self.state.level = (live.stream.take_level().sqrt() * 50.0).round() / 50.0;
         if live.stream.failed() {
@@ -566,9 +644,9 @@ impl Worker {
             self.state.streaming = Streaming::Connecting;
             if !was_live && live.since.elapsed() > GRACE {
                 let port = server.port();
-                let paused = self
-                    .group_with(&live.room)
-                    .is_some_and(|g| g.state == PlayState::Idle && live.since.elapsed() > GRACE * 4);
+                let paused = self.group_with(&live.room).is_some_and(|g| {
+                    g.state == PlayState::Idle && live.since.elapsed() > GRACE * 4
+                });
                 self.state.notice = Some(if paused {
                     "Playback was stopped on Sonos.".into()
                 } else {
@@ -607,7 +685,11 @@ impl Worker {
     }
 
     fn use_cloud(&mut self, tokens: Tokens) {
-        self.cloud = Some(CloudBackend::new(self.config.sonos.clone(), tokens, secrets::store));
+        self.cloud = Some(CloudBackend::new(
+            self.config.sonos.clone(),
+            tokens,
+            secrets::store,
+        ));
     }
 
     fn sign_in(&mut self) -> Result<(), String> {
@@ -628,7 +710,9 @@ impl Worker {
     }
 
     fn finish_sign_in(&mut self, address: &str) -> Result<(), String> {
-        let Some((pending, _)) = &self.login else { return Ok(()) };
+        let Some((pending, _)) = &self.login else {
+            return Ok(());
+        };
         let tokens = match pending.finish(address) {
             Ok(tokens) => tokens,
             Err(Error::LoginRequired) => {
@@ -684,7 +768,10 @@ mod tests {
             if check(&state) {
                 return state;
             }
-            assert!(begin.elapsed() < Duration::from_secs(12), "timed out: {what}\n{state:#?}");
+            assert!(
+                begin.elapsed() < Duration::from_secs(12),
+                "timed out: {what}\n{state:#?}"
+            );
             std::thread::sleep(Duration::from_millis(30));
         }
     }
@@ -699,20 +786,32 @@ mod tests {
     #[ignore = "captures from a real audio device"]
     fn streams_follow_regrouping_and_stop_cleanly() {
         let house = MockHousehold::start(&["A", "B", "C"]).unwrap();
-        let config = std::env::temp_dir().join(format!("roomcast-test-{}.json", std::process::id()));
+        let config =
+            std::env::temp_dir().join(format!("roomcast-test-{}.json", std::process::id()));
         // SAFETY: set before the engine thread starts; this is the only test using them.
         unsafe {
             std::env::set_var("ROOMCAST_PLAYERS", house.hosts().join(","));
             std::env::set_var("ROOMCAST_CONFIG", &config);
         }
         let (engine, _changes) = Engine::start();
-        let state = wait(&engine, "discovery", |s| s.groups.len() == 3 && s.source.is_some());
+        let state = wait(&engine, "discovery", |s| {
+            s.groups.len() == 3 && s.source.is_some()
+        });
         let (a, b) = (id(&state, "A"), id(&state, "B"));
         let before = house.uri("A");
 
         engine.send(Command::Select(a.clone()));
-        let group = state.groups.iter().find(|g| g.coordinator == a).unwrap().id.clone();
-        engine.send(Command::Join { player: b.clone(), group });
+        let group = state
+            .groups
+            .iter()
+            .find(|g| g.coordinator == a)
+            .unwrap()
+            .id
+            .clone();
+        engine.send(Command::Join {
+            player: b.clone(),
+            group,
+        });
         wait(&engine, "grouping", |s| s.groups.len() == 2);
 
         engine.send(Command::Start);

@@ -39,7 +39,10 @@ pub struct Reply(Vec<(String, String)>);
 
 impl Reply {
     pub fn get(&self, name: &str) -> Option<&str> {
-        self.0.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.0
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -80,7 +83,10 @@ fn parse(action: &str, status: u16, text: &str) -> Result<Reply> {
             .find(|n| n.tag_name().name() == "errorCode")
             .and_then(|n| n.text()?.trim().parse().ok())
             .unwrap_or(status as u32);
-        return Err(Error::Upnp { action: action.into(), code });
+        return Err(Error::Upnp {
+            action: action.into(),
+            code,
+        });
     }
     let wanted = format!("{action}Response");
     let node = doc
@@ -90,7 +96,12 @@ fn parse(action: &str, status: u16, text: &str) -> Result<Reply> {
     Ok(Reply(
         node.children()
             .filter(|n| n.is_element())
-            .map(|n| (n.tag_name().name().to_owned(), n.text().unwrap_or("").to_owned()))
+            .map(|n| {
+                (
+                    n.tag_name().name().to_owned(),
+                    n.text().unwrap_or("").to_owned(),
+                )
+            })
             .collect(),
     ))
 }
@@ -102,6 +113,9 @@ mod tests {
     #[test]
     fn reads_upnp_error_code() {
         let fault = "<s:Envelope xmlns:s=\"x\"><s:Body><s:Fault><detail><UPnPError xmlns=\"y\"><errorCode>701</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>";
-        assert!(matches!(parse("Play", 500, fault), Err(Error::Upnp { code: 701, .. })));
+        assert!(matches!(
+            parse("Play", 500, fault),
+            Err(Error::Upnp { code: 701, .. })
+        ));
     }
 }

@@ -1,6 +1,9 @@
 //! Windows (WASAPI loopback) and macOS (Core Audio) capture.
 
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use anyhow::Context;
 use cpal::{
@@ -24,6 +27,39 @@ impl VirtualDevice {
     }
 }
 
+/// Install the driver shipped inside the app bundle, if there is one. macOS asks the
+/// user for an administrator password. Returns `false` when nothing is bundled.
+#[cfg(target_os = "macos")]
+pub fn install_driver() -> anyhow::Result<bool> {
+    let executable = std::env::current_exe()?;
+    let driver = executable
+        .parent()
+        .context("no parent folder")?
+        .join("../Resources/Roomcast.driver");
+    if !driver.exists() {
+        return Ok(false);
+    }
+    // The path is passed as an argument and quoted by AppleScript, never spliced in.
+    const SCRIPT: &str = r#"on run argv
+        set target to "/Library/Audio/Plug-Ins/HAL/Roomcast.driver"
+        do shell script "rm -rf " & quoted form of target & " && cp -R " & quoted form of (item 1 of argv) & " " & quoted form of target & " && chown -R root:wheel " & quoted form of target & " && killall coreaudiod" with administrator privileges
+    end run"#;
+    let output = std::process::Command::new("osascript")
+        .args(["-e", SCRIPT])
+        .arg(driver.canonicalize()?)
+        .output()?;
+    if !output.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(true)
+}
+
+/// Windows drivers must be signed by Microsoft, so none is bundled.
+#[cfg(windows)]
+pub fn install_driver() -> anyhow::Result<bool> {
+    Ok(false)
+}
+
 /// Playback devices whose output can be captured, virtual ones first.
 pub fn sources() -> anyhow::Result<Vec<Source>> {
     let mut sources: Vec<Source> = cpal::default_host()
@@ -45,7 +81,9 @@ pub fn sources() -> anyhow::Result<Vec<Source>> {
 /// supported API to change the default for them.
 pub fn route_system_audio(_source: &Source) -> anyhow::Result<()> {
     #[cfg(windows)]
-    std::process::Command::new("explorer.exe").arg("ms-settings:sound").spawn()?;
+    std::process::Command::new("explorer.exe")
+        .arg("ms-settings:sound")
+        .spawn()?;
     #[cfg(target_os = "macos")]
     std::process::Command::new("open")
         .arg("x-apple.systempreferences:com.apple.Sound-Settings.extension")

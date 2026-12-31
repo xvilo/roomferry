@@ -16,12 +16,17 @@ pub struct Ring {
 impl Ring {
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
-        Self { samples: [const { AtomicU32::new(0) }; FRAMES * CHANNELS], end: AtomicI64::new(0) }
+        Self {
+            samples: [const { AtomicU32::new(0) }; FRAMES * CHANNELS],
+            end: AtomicI64::new(0),
+        }
     }
 
     /// Forget everything; the clock restarts at zero.
     pub fn reset(&self) {
-        self.samples.iter().for_each(|s| s.store(0, Ordering::Relaxed));
+        self.samples
+            .iter()
+            .for_each(|s| s.store(0, Ordering::Relaxed));
         self.end.store(0, Ordering::Release);
     }
 
@@ -34,7 +39,9 @@ impl Ring {
         let end = self.end.load(Ordering::Acquire);
         // Blank frames nobody wrote, or old audio would be heard again.
         for t in end.max(time - FRAMES as i64)..time {
-            self.frame(t).iter().for_each(|s| s.store(0, Ordering::Relaxed));
+            self.frame(t)
+                .iter()
+                .for_each(|s| s.store(0, Ordering::Relaxed));
         }
         for (i, frame) in audio.chunks_exact(CHANNELS).enumerate() {
             for (slot, sample) in self.frame(time + i as i64).iter().zip(frame) {

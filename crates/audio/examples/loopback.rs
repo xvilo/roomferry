@@ -16,7 +16,15 @@ fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let all = sources()?;
     for s in &all {
-        println!("{} {}", if s.is_virtual { "[virtual]" } else { "         " }, s.name);
+        println!(
+            "{} {}",
+            if s.is_virtual {
+                "[virtual]"
+            } else {
+                "         "
+            },
+            s.name
+        );
     }
     if std::env::args().any(|a| a == "--list") {
         return Ok(());
@@ -25,7 +33,9 @@ fn main() -> anyhow::Result<()> {
     let server = Server::start(Duration::ZERO)?;
     let stream = Stream::start(source, &server)?;
 
-    let device = cpal::default_host().device_by_id(&source.id.parse()?).unwrap();
+    let device = cpal::default_host()
+        .device_by_id(&source.id.parse()?)
+        .unwrap();
     let config: cpal::StreamConfig = device.default_output_config()?.into();
     let (rate, channels) = (config.sample_rate as f32, config.channels as usize);
     let mut n = 0f32;
@@ -44,7 +54,11 @@ fn main() -> anyhow::Result<()> {
     )?;
 
     let url = server.url_for(None)?;
-    let (_, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    let (_, path) = url
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
     let mut http = TcpStream::connect(("127.0.0.1", server.port()))?;
     write!(http, "GET /{path} HTTP/1.1\r\n\r\n")?;
     tone.play()?;
@@ -62,7 +76,10 @@ fn main() -> anyhow::Result<()> {
     let last = &left[left.len() - 48_000..];
     let peak = last.iter().map(|s| s.unsigned_abs()).max().unwrap();
     let hz = last.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
-    println!("peak {peak} (expect ~1638), {hz} Hz (expect ~1000), meter {:.3}", stream.take_level());
+    println!(
+        "peak {peak} (expect ~1638), {hz} Hz (expect ~1000), meter {:.3}",
+        stream.take_level()
+    );
     Ok(())
 }
 

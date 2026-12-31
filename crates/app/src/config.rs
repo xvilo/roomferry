@@ -30,9 +30,14 @@ impl Default for Config {
 }
 
 pub fn path() -> PathBuf {
-    std::env::var_os("ROOMCAST_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
-        dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("roomcast").join("config.json")
-    })
+    std::env::var_os("ROOMCAST_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::config_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("roomcast")
+                .join("config.json")
+        })
 }
 
 impl Config {
@@ -83,7 +88,11 @@ pub mod secrets {
     pub fn load() -> Option<Tokens> {
         let refresh_token = entry().and_then(|e| e.get_password()).ok()?;
         // An expired access token makes the first request fetch a new one.
-        Some(Tokens { access_token: String::new(), refresh_token, expires_at: 0 })
+        Some(Tokens {
+            access_token: String::new(),
+            refresh_token,
+            expires_at: 0,
+        })
     }
 
     pub fn store(tokens: &Tokens) {

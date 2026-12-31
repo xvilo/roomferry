@@ -15,11 +15,16 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 ureq = { version = "3", features = ["json"] }
-env_logger = { version = "0.11", optional = true }
+
+[dev-dependencies]
+env_logger = "0.11"
 
 [features]
-mock = ["dep:env_logger"]
+mock = []
 
 [[example]]
 name = "mock_sonos"
 required-features = ["mock"]
+
+[lints]
+workspace = true

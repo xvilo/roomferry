@@ -52,17 +52,19 @@ impl Server {
             preroll,
         });
         let accept = shared.clone();
-        std::thread::Builder::new().name("stream-server".into()).spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let shared = accept.clone();
-                std::thread::spawn(move || {
-                    let peer = stream.peer_addr().ok();
-                    if let Err(e) = shared.serve(stream) {
-                        log::info!("stream client {peer:?} left: {e}");
-                    }
-                });
-            }
-        })?;
+        std::thread::Builder::new()
+            .name("stream-server".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let shared = accept.clone();
+                    std::thread::spawn(move || {
+                        let peer = stream.peer_addr().ok();
+                        if let Err(e) = shared.serve(stream) {
+                            log::info!("stream client {peer:?} left: {e}");
+                        }
+                    });
+                }
+            })?;
         log::info!("stream server on port {port}");
         Ok(Self { shared, port })
     }
@@ -91,10 +93,14 @@ impl Server {
     }
 
     pub(crate) fn broadcast(&self, packet: Arc<[u8]>) {
-        self.shared.clients.lock().unwrap().retain(|c| match c.try_send(packet.clone()) {
-            Ok(()) | Err(TrySendError::Full(_)) => true,
-            Err(TrySendError::Disconnected(_)) => false,
-        });
+        self.shared
+            .clients
+            .lock()
+            .unwrap()
+            .retain(|c| match c.try_send(packet.clone()) {
+                Ok(()) | Err(TrySendError::Full(_)) => true,
+                Err(TrySendError::Disconnected(_)) => false,
+            });
     }
 
     /// End all current connections.

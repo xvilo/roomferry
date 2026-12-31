@@ -1,12 +1,13 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, ClickEvent, Context, Entity, FontWeight,
-    Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render,
-    SharedString, Window, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, canvas, div, point, prelude::*, px, relative, rgb, size, svg,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, ClickEvent, Context, DispatchPhase, Entity,
+    FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Render, SharedString, Window, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, relative, rgb,
+    size, svg,
 };
-use roomcast_audio::{Support, VirtualDevice, setup_url};
+use roomcast_audio::{Support, VirtualDevice};
 use roomcast_sonos::{Group, PlayState};
 
 use crate::{
@@ -33,8 +34,10 @@ struct Theme {
 
 impl Theme {
     fn of(window: &Window) -> Self {
-        let dark =
-            matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        let dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
         let c = |light: u32, dark_value: u32| rgb(if dark { dark_value } else { light }).into();
         Self {
             background: c(0xf6f6f7, 0x1d1e20),
@@ -111,13 +114,20 @@ fn window_options(kind: WindowKind, cx: &App) -> WindowOptions {
         let size = size(WIDTH, HEIGHT.min(free.size.height - MARGIN * 2.));
         let bar_on_top = free.top() > full.top();
         let bar_on_left = free.left() > full.left();
-        let x = if bar_on_left { free.left() + MARGIN } else { free.right() - size.width - MARGIN };
+        let x = if bar_on_left {
+            free.left() + MARGIN
+        } else {
+            free.right() - size.width - MARGIN
+        };
         let y = if bar_on_top || cfg!(target_os = "macos") {
             free.top() + MARGIN
         } else {
             free.bottom() - size.height - MARGIN
         };
-        WindowBounds::Windowed(Bounds { origin: point(x, y), size })
+        WindowBounds::Windowed(Bounds {
+            origin: point(x, y),
+            size,
+        })
     });
     WindowOptions {
         window_bounds: bounds,
@@ -152,7 +162,8 @@ impl Popup {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+            .detach();
         // For screenshots and UI work.
         if std::env::var_os("ROOMCAST_KEEP_OPEN").is_none() {
             let mut was_active = false;
@@ -166,11 +177,23 @@ impl Popup {
             .detach();
         }
         cx.on_release(move |_, _| on_close()).detach();
-        Self { engine, state, expanded: None, choosing_source: false, dragging: None }
+        Self {
+            engine,
+            state,
+            expanded: None,
+            choosing_source: false,
+            dragging: None,
+        }
     }
 
     fn send(&self, command: Command) {
         self.engine.send(command);
+    }
+
+    fn stop_dragging(&mut self, cx: &mut Context<Self>) {
+        if self.dragging.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn header(&self, state: &Snapshot, theme: &Theme) -> impl IntoElement {
@@ -180,9 +203,16 @@ impl Popup {
             (Connection::Searching, _) => (theme.muted, "Looking for Sonos…".into()),
             (Connection::Connected(via), _) => {
                 let rooms: usize = state.groups.iter().map(|g| g.members.len()).sum();
-                let suffix = if *via == Via::Cloud { " via your account" } else { "" };
+                let suffix = if *via == Via::Cloud {
+                    " via your account"
+                } else {
+                    ""
+                };
                 let plural = if rooms == 1 { "" } else { "s" };
-                (theme.live, format!("Connected to {rooms} room{plural}{suffix}").into())
+                (
+                    theme.live,
+                    format!("Connected to {rooms} room{plural}{suffix}").into(),
+                )
             }
             (Connection::NoPlayers, _) => (theme.warning, "No Sonos found".into()),
             (Connection::LoginRequired, _) => (theme.warning, "Sign-in required".into()),
@@ -198,7 +228,12 @@ impl Popup {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("Roomcast"))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Roomcast"),
+                    )
                     .child(
                         div()
                             .flex()
@@ -215,7 +250,9 @@ impl Popup {
                 move |_, _, cx| {
                     let engine = engine.clone();
                     cx.spawn(async move |cx| {
-                        cx.background_executor().spawn(async move { engine.shutdown() }).await;
+                        cx.background_executor()
+                            .spawn(async move { engine.shutdown() })
+                            .await;
                         cx.update(|cx| cx.quit());
                     })
                     .detach();
@@ -323,11 +360,19 @@ impl Popup {
             Some((id, dragged)) if *id == group.id => *dragged,
             _ => volume,
         };
-        let fill = if group.muted { theme.muted } else { theme.accent };
+        let fill = if group.muted {
+            theme.muted
+        } else {
+            theme.accent
+        };
         let track: Rc<Cell<Bounds<Pixels>>> = Rc::default();
         let (measure, down_track) = (track.clone(), track.clone());
-        let (id, down_id, mute_id, muted) =
-            (group.id.clone(), group.id.clone(), group.id.clone(), group.muted);
+        let (id, down_id, mute_id, muted) = (
+            group.id.clone(),
+            group.id.clone(),
+            group.id.clone(),
+            group.muted,
+        );
         let volume_at = |x: Pixels, track: Bounds<Pixels>| {
             let fraction = (x - track.left()) / track.size.width.max(px(1.));
             (fraction.clamp(0., 1.) * 100.).round() as u8
@@ -344,7 +389,10 @@ impl Popup {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.send(Command::Mute { group: mute_id.clone(), muted: !muted });
+                    this.send(Command::Mute {
+                        group: mute_id.clone(),
+                        muted: !muted,
+                    });
                 })),
             )
             .child(
@@ -362,51 +410,66 @@ impl Popup {
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                             let volume = volume_at(event.position.x, down_track.get());
                             this.dragging = Some((down_id.clone(), volume));
-                            this.send(Command::Volume { group: down_id.clone(), volume });
+                            this.send(Command::Volume {
+                                group: down_id.clone(),
+                                volume,
+                            });
                             cx.notify();
                         }),
                     )
                     .child(
-                        canvas(
-                            move |bounds, _, _| measure.set(bounds),
-                            {
-                                // Window-level, so a drag continues outside the slider.
-                                let this = cx.entity().downgrade();
-                                move |_, _, window, _| {
-                                    window.on_mouse_event(
-                                        move |event: &MouseMoveEvent, _, _, cx| {
-                                            let _ = this.update(cx, |this, cx| {
-                                                let Some((dragged, current)) = &mut this.dragging
-                                                else {
-                                                    return;
-                                                };
-                                                let volume =
-                                                    volume_at(event.position.x, track.get());
-                                                if *dragged == id && *current != volume {
-                                                    *current = volume;
-                                                    this.engine.send(Command::Volume {
-                                                        group: id.clone(),
-                                                        volume,
-                                                    });
-                                                    cx.notify();
-                                                }
+                        canvas(move |bounds, _, _| measure.set(bounds), {
+                            // Window-level, so a drag continues outside the slider.
+                            let this = cx.entity().downgrade();
+                            move |_, _, window, _| {
+                                // The capture phase, because click handlers stop
+                                // the event before it bubbles up.
+                                let released = this.clone();
+                                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                                    if phase == DispatchPhase::Capture {
+                                        let _ = released.update(cx, |this, cx| {
+                                            this.stop_dragging(cx);
+                                        });
+                                    }
+                                });
+                                window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                                    let _ = this.update(cx, |this, cx| {
+                                        // Released outside the window.
+                                        if event.pressed_button != Some(MouseButton::Left) {
+                                            this.stop_dragging(cx);
+                                        }
+                                        let Some((dragged, current)) = &mut this.dragging else {
+                                            return;
+                                        };
+                                        let volume = volume_at(event.position.x, track.get());
+                                        if *dragged == id && *current != volume {
+                                            *current = volume;
+                                            this.engine.send(Command::Volume {
+                                                group: id.clone(),
+                                                volume,
                                             });
-                                        },
-                                    );
-                                }
-                            },
-                        )
+                                            cx.notify();
+                                        }
+                                    });
+                                });
+                            }
+                        })
                         .absolute()
                         .size_full(),
                     )
                     .child(
-                        div().w_full().h(px(4.)).rounded_full().bg(theme.border).child(
-                            div()
-                                .h_full()
-                                .w(relative(volume as f32 / 100.))
-                                .rounded_full()
-                                .bg(fill),
-                        ),
+                        div()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(theme.border)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(volume as f32 / 100.))
+                                    .rounded_full()
+                                    .bg(fill),
+                            ),
                     )
                     .child(
                         div()
@@ -474,18 +537,31 @@ impl Popup {
                             this.expanded = this.heir(&group_id, &player);
                             this.send(Command::Leave { player });
                         } else {
-                            this.send(Command::Join { player, group: group_id.clone() });
+                            this.send(Command::Join {
+                                player,
+                                group: group_id.clone(),
+                            });
                         }
                     }))
                     .child(checkbox(member, theme))
-                    .child(div().flex_1().min_w_0().truncate().child(player.name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(player.name.clone()),
+                    )
             }))
     }
 
     fn heir(&self, group: &str, leaving: &str) -> Option<String> {
         let state = self.engine.snapshot();
         let group = state.groups.iter().find(|g| g.id == group)?;
-        group.members.iter().find(|p| p.id != leaving).map(|p| p.id.clone())
+        group
+            .members
+            .iter()
+            .find(|p| p.id != leaving)
+            .map(|p| p.id.clone())
     }
 
     /// Shown in place of the rooms when there are none.
@@ -590,22 +666,24 @@ impl Popup {
             .gap_2()
             .border_t_1()
             .border_color(theme.border)
-            .when(!has_virtual && VirtualDevice::SUPPORT == Support::NeedsDriver, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .child(div().flex_1().min_w_0().child(
-                            "Install a virtual audio device to send sound to Sonos only.",
-                        ))
-                        .child(
-                            button("driver", "Get driver", false, theme)
-                                .on_click(|_, _, cx| cx.open_url(setup_url())),
-                        ),
-                )
-            })
+            .when(
+                !has_virtual && VirtualDevice::SUPPORT == Support::NeedsDriver,
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(div().flex_1().min_w_0().child(
+                                "Install a virtual audio device to send sound to Sonos only.",
+                            ))
+                            .child(button("driver", "Install driver", false, theme).on_click(
+                                cx.listener(|this, _, _, _| this.send(Command::InstallDriver)),
+                            )),
+                    )
+                },
+            )
             .child(
                 div()
                     .id("source")
@@ -625,10 +703,20 @@ impl Popup {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_xs().text_color(theme.muted).child("Audio device"))
-                            .child(div().text_sm().truncate().child(
-                                state.source.as_ref().map_or("Choose…".into(), |s| s.name.clone()),
-                            )),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted)
+                                    .child("Audio device"),
+                            )
+                            .child(
+                                div().text_sm().truncate().child(
+                                    state
+                                        .source
+                                        .as_ref()
+                                        .map_or("Choose…".into(), |s| s.name.clone()),
+                                ),
+                            ),
                     )
                     .child(icon("chevron", theme.muted)),
             )
@@ -659,7 +747,13 @@ impl Popup {
                                     this.send(Command::SetSource(id.clone()));
                                     cx.notify();
                                 }))
-                                .child(div().flex_1().min_w_0().truncate().child(source.name.clone()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(source.name.clone()),
+                                )
                                 .when(!source.is_virtual, |d| {
                                     d.child(
                                         div()
@@ -674,13 +768,18 @@ impl Popup {
             })
             .when(streaming, |d| {
                 d.child(
-                    div().h(px(4.)).w_full().rounded_full().bg(theme.border).child(
-                        div()
-                            .h_full()
-                            .w(relative(state.level.clamp(0., 1.)))
-                            .rounded_full()
-                            .bg(theme.live),
-                    ),
+                    div()
+                        .h(px(4.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(theme.border)
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(state.level.clamp(0., 1.)))
+                                .rounded_full()
+                                .bg(theme.live),
+                        ),
                 )
             })
             .child(
@@ -690,7 +789,11 @@ impl Popup {
                     .child(
                         button(
                             "stream",
-                            if streaming { "Stop streaming" } else { "Start streaming" },
+                            if streaming {
+                                "Stop streaming"
+                            } else {
+                                "Start streaming"
+                            },
                             !streaming && ready,
                             theme,
                         )
@@ -707,7 +810,11 @@ impl Popup {
                     .child(
                         button(
                             "route",
-                            if cfg!(target_os = "linux") { "Use for all sound" } else { "Sound settings" },
+                            if cfg!(target_os = "linux") {
+                                "Use for all sound"
+                            } else {
+                                "Sound settings"
+                            },
                             false,
                             theme,
                         )
@@ -729,7 +836,10 @@ impl Render for Popup {
             state
                 .groups
                 .iter()
-                .map(|group| self.group_card(&state, group, &theme, cx).into_any_element())
+                .map(|group| {
+                    self.group_card(&state, group, &theme, cx)
+                        .into_any_element()
+                })
                 .collect()
         };
         let signed_in = state.login == Login::SignedIn && !state.groups.is_empty();
@@ -742,15 +852,10 @@ impl Render for Popup {
             .border_color(theme.border)
             .text_color(theme.text)
             .font_family(".SystemUIFont")
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.dragging = None;
-                    cx.notify();
-                }),
-            )
             .child(self.header(&state, &theme))
-            .when_some(state.notice.as_ref(), |d, notice| d.child(self.notice(notice, &theme, cx)))
+            .when_some(state.notice.as_ref(), |d, notice| {
+                d.child(self.notice(notice, &theme, cx))
+            })
             .child(
                 div()
                     .id("groups")
@@ -775,10 +880,18 @@ impl Render for Popup {
 }
 
 fn icon(name: &str, color: Hsla) -> impl IntoElement {
-    svg().path(format!("icons/{name}.svg")).size(px(16.)).flex_none().text_color(color)
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(16.))
+        .flex_none()
+        .text_color(color)
 }
 
-fn icon_button(id: impl Into<SharedString>, name: &str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+fn icon_button(
+    id: impl Into<SharedString>,
+    name: &str,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
     let hover = theme.hover;
     div()
         .id(id.into())
@@ -796,8 +909,11 @@ fn button(
     primary: bool,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    let (background, text) =
-        if primary { (theme.accent, theme.on_accent) } else { (theme.card, theme.text) };
+    let (background, text) = if primary {
+        (theme.accent, theme.on_accent)
+    } else {
+        (theme.card, theme.text)
+    };
     div()
         .id(id)
         .px_3()
@@ -822,5 +938,7 @@ fn checkbox(checked: bool, theme: &Theme) -> impl IntoElement {
         .rounded_sm()
         .border_1()
         .border_color(if checked { theme.accent } else { theme.muted })
-        .when(checked, |d| d.bg(theme.accent).child(icon("check", theme.on_accent)))
+        .when(checked, |d| {
+            d.bg(theme.accent).child(icon("check", theme.on_accent))
+        })
 }

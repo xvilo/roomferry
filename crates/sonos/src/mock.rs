@@ -6,7 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -31,12 +31,18 @@ pub struct MockHousehold {
     pub received: Arc<AtomicU64>,
     /// Loudest 16-bit sample fetched.
     pub peak: Arc<AtomicU64>,
+    /// Refuse local control, like a system that requires sign-in.
+    pub locked: Arc<AtomicBool>,
 }
 
 impl MockHousehold {
     pub fn start(names: &[&str]) -> std::io::Result<Self> {
-        let household =
-            Self { speakers: Default::default(), received: Default::default(), peak: Default::default() };
+        let household = Self {
+            speakers: Default::default(),
+            received: Default::default(),
+            peak: Default::default(),
+            locked: Default::default(),
+        };
         for (i, name) in names.iter().enumerate() {
             let listener = TcpListener::bind("127.0.0.1:0")?;
             let id = format!("RINCON_MOCK{i}");
@@ -62,13 +68,22 @@ impl MockHousehold {
     }
 
     pub fn hosts(&self) -> Vec<String> {
-        self.speakers.lock().unwrap().iter().map(|s| s.host.clone()).collect()
+        self.speakers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.host.clone())
+            .collect()
     }
 
     /// The source loaded on the named room.
     pub fn uri(&self, name: &str) -> String {
         let speakers = self.speakers.lock().unwrap();
-        speakers.iter().find(|s| s.name == name).map(|s| s.uri.clone()).unwrap_or_default()
+        speakers
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.uri.clone())
+            .unwrap_or_default()
     }
 
     fn serve(&self, stream: TcpStream, id: &str) -> Option<()> {
@@ -92,6 +107,11 @@ impl MockHousehold {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).ok()?;
+            if self.locked.load(Ordering::Relaxed) {
+                let refusal = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n";
+                reader.get_mut().write_all(refusal).ok()?;
+                continue;
+            }
             let body = String::from_utf8(body).ok()?;
             let doc = roxmltree::Document::parse(&body).ok()?;
             let arg = |name: &str| {
@@ -103,8 +123,14 @@ impl MockHousehold {
             };
             log::info!("mock {id}: {action} {}", arg("CurrentURI"));
             let (status, reply) = match self.act(id, &action, arg) {
-                Some(out) => ("200 OK", format!("<u:{action}Response xmlns:u=\"mock\">{out}</u:{action}Response>")),
-                None => ("500 Internal Server Error", "<errorCode>701</errorCode>".into()),
+                Some(out) => (
+                    "200 OK",
+                    format!("<u:{action}Response xmlns:u=\"mock\">{out}</u:{action}Response>"),
+                ),
+                None => (
+                    "500 Internal Server Error",
+                    "<errorCode>701</errorCode>".into(),
+                ),
             };
             let xml = format!("<s:Envelope xmlns:s=\"soap\"><s:Body>{reply}</s:Body></s:Envelope>");
             let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n", xml.len());
@@ -123,7 +149,9 @@ impl MockHousehold {
                     for s in speakers.iter().filter(|s| s.coordinator == lead.id) {
                         xml += &format!(
                             "<ZoneGroupMember UUID=\"{}\" Location=\"http://{}/x.xml\" ZoneName=\"{}\"/>",
-                            s.id, s.host, escape(&s.name)
+                            s.id,
+                            s.host,
+                            escape(&s.name)
                         );
                     }
                     xml += "</ZoneGroup>";
@@ -151,7 +179,10 @@ impl MockHousehold {
             "DelegateGroupCoordinationTo" => {
                 let heir = arg("NewCoordinator");
                 let (uri, playing) = (speakers[me].uri.clone(), speakers[me].playing);
-                for s in speakers.iter_mut().filter(|s| s.coordinator == id && s.id != id) {
+                for s in speakers
+                    .iter_mut()
+                    .filter(|s| s.coordinator == id && s.id != id)
+                {
                     s.coordinator = heir.clone();
                     if s.id == heir {
                         (s.uri, s.playing) = (uri.clone(), playing);
@@ -183,7 +214,11 @@ impl MockHousehold {
             ),
             "GetTransportInfo" => format!(
                 "<CurrentTransportState>{}</CurrentTransportState>",
-                if speakers[me].playing { "PLAYING" } else { "STOPPED" }
+                if speakers[me].playing {
+                    "PLAYING"
+                } else {
+                    "STOPPED"
+                }
             ),
             "GetGroupVolume" => format!("<CurrentVolume>{}</CurrentVolume>", speakers[me].volume),
             "GetGroupMute" => format!("<CurrentMute>{}</CurrentMute>", speakers[me].muted as u8),
@@ -205,7 +240,11 @@ impl MockHousehold {
         let rest = uri.strip_prefix("http://")?;
         let (host, path) = rest.split_once('/')?;
         let mut stream = TcpStream::connect(host).ok()?;
-        write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").ok()?;
+        write!(
+            stream,
+            "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )
+        .ok()?;
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         while line != "\r\n" {
@@ -217,7 +256,13 @@ impl MockHousehold {
         let mut header = [0; 44];
         reader.read_exact(&mut header).ok()?;
         let mut buf = [0; 3840];
-        while self.speakers.lock().unwrap().iter().any(|s| s.playing && s.uri == uri) {
+        while self
+            .speakers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.playing && s.uri == uri)
+        {
             reader.read_exact(&mut buf).ok()?;
             self.received.fetch_add(buf.len() as u64, Ordering::Relaxed);
             let peak = buf

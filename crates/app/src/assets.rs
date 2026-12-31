@@ -11,14 +11,23 @@ macro_rules! icons {
     };
 }
 
-icons!("check", "chevron", "close", "group", "mute", "power", "volume");
+icons!(
+    "check", "chevron", "close", "group", "mute", "power", "volume"
+);
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, data)| Cow::Borrowed(*data)))
+        Ok(ICONS
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, data)| Cow::Borrowed(*data)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS.iter().filter(|(n, _)| n.starts_with(path)).map(|(n, _)| (*n).into()).collect())
+        Ok(ICONS
+            .iter()
+            .filter(|(n, _)| n.starts_with(path))
+            .map(|(n, _)| (*n).into())
+            .collect())
     }
 }

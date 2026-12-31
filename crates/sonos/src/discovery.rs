@@ -29,7 +29,10 @@ pub fn discover(timeout: Duration) -> Vec<Found> {
         .map(|ip| std::thread::spawn(move || search(ip, timeout).unwrap_or_default()))
         .collect();
     let mut found = HashMap::new();
-    for player in workers.into_iter().flat_map(|w| w.join().unwrap_or_default()) {
+    for player in workers
+        .into_iter()
+        .flat_map(|w| w.join().unwrap_or_default())
+    {
         found.insert(player.host.clone(), player);
     }
     let mut found: Vec<_> = found.into_values().collect();
@@ -73,7 +76,10 @@ fn parse(response: &str, from: SocketAddr) -> Option<Found> {
     if header("ST")? != TARGET {
         return None;
     }
-    let host = header("LOCATION")?.strip_prefix("http://")?.split('/').next()?;
+    let host = header("LOCATION")?
+        .strip_prefix("http://")?
+        .split('/')
+        .next()?;
     // Only trust a device that describes itself, not one pointing us elsewhere.
     let addr: SocketAddr = host.parse().ok()?;
     (addr.ip() == from.ip()).then(|| Found {

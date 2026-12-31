@@ -1,10 +1,10 @@
 //! Captures system audio from a virtual device and serves it as a live WAV stream.
 
-mod convert;
 #[cfg(any(windows, target_os = "macos"))]
 mod capture_cpal;
 #[cfg(target_os = "linux")]
 mod capture_pulse;
+mod convert;
 mod device;
 mod server;
 mod stream;
@@ -18,7 +18,7 @@ use capture_cpal as platform;
 #[cfg(target_os = "linux")]
 use capture_pulse as platform;
 
-pub use platform::{VirtualDevice, route_system_audio, sources};
+pub use platform::{VirtualDevice, install_driver, route_system_audio, sources};
 
 /// Everything is streamed as 48 kHz 16-bit stereo, which all Sonos players accept.
 pub const RATE: u32 = 48_000;

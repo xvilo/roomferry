@@ -26,8 +26,19 @@ impl Stream {
         let (tx, rx) = unbounded();
         let capture = platform::capture(source, tx)?;
         let format = (capture.rate, capture.channels);
-        log::info!("capturing {} at {} Hz, {} channels", source.name, format.0, format.1);
-        Ok(Self::run(server, rx, format, capture.failed.clone(), Some(capture)))
+        log::info!(
+            "capturing {} at {} Hz, {} channels",
+            source.name,
+            format.0,
+            format.1
+        );
+        Ok(Self::run(
+            server,
+            rx,
+            format,
+            capture.failed.clone(),
+            Some(capture),
+        ))
     }
 
     fn run(
@@ -44,7 +55,14 @@ impl Stream {
             let converter = Converter::new(rate, channels);
             std::thread::spawn(move || pump(&server, &rx, converter, &stop, &level))
         };
-        Self { server: server.clone(), failed, stop, level, pump: Some(pump), capture }
+        Self {
+            server: server.clone(),
+            failed,
+            stop,
+            level,
+            pump: Some(pump),
+            capture,
+        }
     }
 
     /// The device went away or the OS ended the capture.
@@ -110,19 +128,28 @@ fn pump(
         let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
         level.fetch_max(peak as u32, Ordering::Relaxed);
         let mut bytes = Vec::with_capacity(samples.len() / 2 * FRAME_BYTES);
-        samples.iter().for_each(|s| bytes.extend_from_slice(&s.to_le_bytes()));
+        samples
+            .iter()
+            .for_each(|s| bytes.extend_from_slice(&s.to_le_bytes()));
         server.broadcast(bytes.into());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{io::{Read, Write}, net::TcpStream};
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+    };
 
     use super::*;
 
     fn get(url: &str) -> TcpStream {
-        let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        let (host, path) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
         let port = host.split(':').nth(1).unwrap();
         let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
         write!(stream, "GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
@@ -160,7 +187,10 @@ mod tests {
         tx.send(vec![0.5; 960]).unwrap();
         let mut rest = vec![0; 40_000];
         client.read_exact(&mut rest).unwrap();
-        assert!(rest.chunks_exact(2).any(|b| i16::from_le_bytes([b[0], b[1]]) == 16384));
+        assert!(
+            rest.chunks_exact(2)
+                .any(|b| i16::from_le_bytes([b[0], b[1]]) == 16384)
+        );
     }
 
     #[test]

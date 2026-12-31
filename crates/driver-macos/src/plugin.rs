@@ -107,14 +107,28 @@ struct Interface {
     abort_change: extern "C" fn(Ref, u32, u64, *mut c_void) -> Status,
     has_property: unsafe extern "C" fn(Ref, u32, i32, *const Address) -> u8,
     is_settable: unsafe extern "C" fn(Ref, u32, i32, *const Address, *mut u8) -> Status,
-    get_size: unsafe extern "C" fn(
-        Ref, u32, i32, *const Address, u32, *const c_void, *mut u32,
-    ) -> Status,
+    get_size:
+        unsafe extern "C" fn(Ref, u32, i32, *const Address, u32, *const c_void, *mut u32) -> Status,
     get_data: unsafe extern "C" fn(
-        Ref, u32, i32, *const Address, u32, *const c_void, u32, *mut u32, *mut c_void,
+        Ref,
+        u32,
+        i32,
+        *const Address,
+        u32,
+        *const c_void,
+        u32,
+        *mut u32,
+        *mut c_void,
     ) -> Status,
     set_data: unsafe extern "C" fn(
-        Ref, u32, i32, *const Address, u32, *const c_void, u32, *const c_void,
+        Ref,
+        u32,
+        i32,
+        *const Address,
+        u32,
+        *const c_void,
+        u32,
+        *const c_void,
     ) -> Status,
     start_io: extern "C" fn(Ref, u32, u32) -> Status,
     stop_io: extern "C" fn(Ref, u32, u32) -> Status,
@@ -122,7 +136,15 @@ struct Interface {
     will_do: unsafe extern "C" fn(Ref, u32, u32, u32, *mut u8, *mut u8) -> Status,
     begin_io: extern "C" fn(Ref, u32, u32, u32, u32, *const CycleInfo) -> Status,
     do_io: unsafe extern "C" fn(
-        Ref, u32, u32, u32, u32, u32, *const CycleInfo, *mut c_void, *mut c_void,
+        Ref,
+        u32,
+        u32,
+        u32,
+        u32,
+        u32,
+        *const CycleInfo,
+        *mut c_void,
+        *mut c_void,
     ) -> Status,
     end_io: extern "C" fn(Ref, u32, u32, u32, u32, *const CycleInfo) -> Status,
 }
@@ -204,12 +226,7 @@ extern "C" fn initialize(_: Ref, _host: *const c_void) -> Status {
     OK
 }
 
-extern "C" fn create_device(
-    _: Ref,
-    _: *const c_void,
-    _: *const c_void,
-    _: *mut u32,
-) -> Status {
+extern "C" fn create_device(_: Ref, _: *const c_void, _: *const c_void, _: *mut u32) -> Status {
     UNSUPPORTED
 }
 
@@ -299,7 +316,10 @@ unsafe extern "C" fn get_data(
     };
     let capacity = capacity as usize;
     if object == PLUGIN && unsafe { (*address).selector } == code(b"uidd") {
-        if qualifier_size as usize != size_of::<*const c_void>() || qualifier.is_null() || capacity < 4 {
+        if qualifier_size as usize != size_of::<*const c_void>()
+            || qualifier.is_null()
+            || capacity < 4
+        {
             return BAD_SIZE;
         }
         let known = cf_string(DEVICE_UID);
@@ -356,7 +376,9 @@ unsafe extern "C" fn set_data(
         Ok(value) => value,
         Err(e) => return e,
     };
-    let Value::Scalar(current) = value else { return UNSUPPORTED };
+    let Value::Scalar(current) = value else {
+        return UNSUPPORTED;
+    };
     if !is_settable(object, unsafe { (*address).selector }) {
         return UNSUPPORTED;
     }
