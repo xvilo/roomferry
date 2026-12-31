@@ -14,8 +14,8 @@ browser or a game, to one or more Sonos rooms over your own network.
 [Download for Windows](https://github.com/xvilo/roomferry/releases), run the installer,
 choose a room and select **Start streaming**. It needs Windows 10 (1809) or later.
 
-RoomFerry also builds on Linux and macOS, but there are no downloads for those yet, and
-the macOS version has never been run on a Mac.
+RoomFerry also runs on Linux and macOS, but there are no downloads for those yet, so you
+have to [build it yourself](#build). The macOS version is new and has had little testing.
 
 ## Questions
 

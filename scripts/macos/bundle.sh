@@ -1,16 +1,29 @@
 #!/bin/sh
 # Builds dist/RoomFerry.app with the audio driver inside. Run on macOS.
+# TARGETS="aarch64-apple-darwin x86_64-apple-darwin" makes one app for both kinds of Mac.
 set -eu
 cd "$(dirname "$0")/../.."
-cargo build --release -p roomferry -p roomferry-driver
-target="${CARGO_TARGET_DIR:-target}/release"
+export MACOSX_DEPLOYMENT_TARGET=13.0 # as in Info.plist
+targets="${TARGETS:-$(rustc -vV | sed -n 's/^host: //p')}"
+for target in $targets; do
+  cargo build --release -p roomferry -p roomferry-driver --target "$target"
+done
+# Joins the builds of one file for all targets into $2.
+join() {
+  file=$1 out=$2
+  set --
+  for target in $targets; do
+    set -- "$@" "${CARGO_TARGET_DIR:-target}/$target/release/$file"
+  done
+  lipo -create "$@" -output "$out"
+}
 app=dist/RoomFerry.app
 driver=$app/Contents/Resources/RoomFerry.driver
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$driver/Contents/MacOS"
-cp "$target/roomferry" "$app/Contents/MacOS/"
+join roomferry "$app/Contents/MacOS/roomferry"
 cp crates/app/Info.plist "$app/Contents/"
-cp "$target/libroomferry_driver.dylib" "$driver/Contents/MacOS/RoomFerry"
+join libroomferry_driver.dylib "$driver/Contents/MacOS/RoomFerry"
 cp crates/driver-macos/Info.plist "$driver/Contents/"
 # "-" signs for this Mac only. Set a Developer ID to distribute the app.
 codesign --force --sign "${SIGN_IDENTITY:--}" "$driver"
