@@ -1,5 +1,5 @@
-// Draws crates/app/icons/roomferry.ico: the tray icon (see tray.rs) in every size
-// Windows asks for. Run with `node scripts/icon.mjs` after changing the design.
+// Draws roomferry.ico and roomferry.icns in crates/app/icons: the tray icon (see tray.rs)
+// in the sizes that Windows and macOS ask for. Run with `node scripts/icon.mjs` after changing the design.
 import { writeFileSync } from "node:fs";
 import { crc32, deflateSync } from "node:zlib";
 
@@ -97,4 +97,15 @@ images.forEach((image, i) => {
 writeFileSync(
   new URL("../crates/app/icons/roomferry.ico", import.meta.url),
   Buffer.concat([directory, ...images]),
+);
+
+const mac = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 };
+const chunk = (type, data) => {
+  const head = Buffer.from(type + "size");
+  head.writeUInt32BE(data.length + 8, 4);
+  return Buffer.concat([head, data]);
+};
+writeFileSync(
+  new URL("../crates/app/icons/roomferry.icns", import.meta.url),
+  chunk("icns", Buffer.concat(Object.entries(mac).map(([type, size]) => chunk(type, png(size))))),
 );
