@@ -1,0 +1,17 @@
+[package]
+name = "roomcast-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-channel = "0.5"
+getrandom.workspace = true
+log.workspace = true
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18"
+
+[dev-dependencies]
+env_logger = "0.11"
