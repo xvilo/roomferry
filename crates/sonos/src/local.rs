@@ -186,7 +186,8 @@ impl Backend for LocalBackend {
         let id = &group.coordinator;
         if let Ok(media) = self.av(id, "GetMediaInfo", &[]) {
             let uri = media.get("CurrentURI").unwrap_or("");
-            if !uri.is_empty() && uri != url && !uri.starts_with("x-rincon:") {
+            // The suffix check skips a stream of ours that an earlier run left behind.
+            if !uri.is_empty() && !uri.ends_with("/roomcast.wav") && uri != url && !uri.starts_with("x-rincon:") {
                 let meta = media.get("CurrentURIMetaData").unwrap_or("");
                 self.previous.insert(id.clone(), (uri.into(), meta.into()));
             }

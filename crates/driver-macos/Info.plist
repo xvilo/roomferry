@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>Roomcast</string>
+	<key>CFBundleIdentifier</key><string>app.roomcast.driver</string>
+	<key>CFBundleName</key><string>Roomcast</string>
+	<key>CFBundlePackageType</key><string>BNDL</string>
+	<key>CFBundleShortVersionString</key><string>0.1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>9C2F1E4B-6C0D-4E0B-9B57-2D0F7D3A51C8</key><string>RoomcastDriver_Create</string>
+	</dict>
+	<key>CFPlugInTypes</key>
+	<dict>
+		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+		<array><string>9C2F1E4B-6C0D-4E0B-9B57-2D0F7D3A51C8</string></array>
+	</dict>
+</dict>
+</plist>

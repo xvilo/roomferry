@@ -1,1 +1,129 @@
-fn main() {}
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod assets;
+mod config;
+mod engine;
+mod login;
+mod single_instance;
+mod tray;
+mod ui;
+
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use engine::Engine;
+use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, QuitMode};
+use tray::{Tray, TrayAction};
+
+struct Shell {
+    engine: Engine,
+    popup: Option<AnyWindowHandle>,
+    closed_at: Option<Instant>,
+}
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,roomcast=info"))
+        .init();
+    let (actions, on_action) = async_channel::unbounded();
+    let relay = actions.clone();
+    if !single_instance::claim(move || {
+        let _ = relay.try_send(TrayAction::Open);
+    }) {
+        log::info!("already running; asked it to open");
+        return;
+    }
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            let (engine, on_change) = Engine::start();
+            let mut tray = Tray::new(cx, actions)
+                .inspect_err(|e| log::error!("no tray icon: {e}"))
+                .ok();
+            let state = cx.new(|_| engine.snapshot());
+            let shell = Rc::new(RefCell::new(Shell { engine: engine.clone(), popup: None, closed_at: None }));
+
+            // Engine to UI.
+            let model = state.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while on_change.recv().await.is_ok() {
+                    cx.update(|cx| {
+                        if let Some(url) = engine.take_open_url() {
+                            cx.open_url(&url);
+                        }
+                        let snapshot = engine.snapshot();
+                        if let Some(tray) = &mut tray {
+                            tray.update(&snapshot);
+                        }
+                        model.update(cx, |state, cx| {
+                            *state = snapshot;
+                            cx.notify();
+                        });
+                    });
+                }
+            })
+            .detach();
+
+            // Tray to UI. Open once at launch so the app is easy to find.
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let mut action = TrayAction::Open;
+                loop {
+                    match action {
+                        TrayAction::Quit => {
+                            let engine = shell.borrow().engine.clone();
+                            cx.background_executor().spawn(async move { engine.shutdown() }).await;
+                            cx.update(|cx| cx.quit());
+                            return;
+                        }
+                        TrayAction::Toggle | TrayAction::Open => {
+                            toggle(&shell, &state, matches!(action, TrayAction::Open), cx).await;
+                        }
+                    }
+                    match on_action.recv().await {
+                        Ok(next) => action = next,
+                        Err(_) => return,
+                    }
+                }
+            })
+            .detach();
+        });
+}
+
+async fn toggle(
+    shell: &Rc<RefCell<Shell>>,
+    state: &gpui::Entity<engine::Snapshot>,
+    keep_open: bool,
+    cx: &mut AsyncApp,
+) {
+    let popup = shell.borrow().popup;
+    if let Some(popup) = popup {
+        if keep_open {
+            let _ = popup.update(cx, |_, window, _| window.activate_window());
+        } else {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        return;
+    }
+    // Clicking the tray icon first deactivates, and so closes, an open pop-up.
+    let just_closed =
+        shell.borrow().closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(300));
+    if just_closed && !keep_open {
+        return;
+    }
+    let engine = shell.borrow().engine.clone();
+    engine.send(engine::Command::Refresh);
+    let on_close = shell.clone();
+    let opened = ui::open_popup(engine, state.clone(), cx, move || {
+        let mut shell = on_close.borrow_mut();
+        shell.popup = None;
+        shell.closed_at = Some(Instant::now());
+    })
+    .await;
+    match opened {
+        Ok(handle) => shell.borrow_mut().popup = Some(handle),
+        Err(e) => log::error!("could not open the window: {e}"),
+    }
+}
