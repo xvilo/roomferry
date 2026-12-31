@@ -11,11 +11,21 @@ browser or a game, to one or more Sonos rooms over your own network.
 - **No account.** It finds your speakers on the local network.
 - **No echo.** It can mute the computer while Sonos plays.
 
-[Download for Windows](https://github.com/xvilo/roomferry/releases), run the installer,
-choose a room and select **Start streaming**. It needs Windows 10 (1809) or later.
+## Download
 
-RoomFerry also runs on Linux and macOS, but there are no downloads for those yet, so you
-have to [build it yourself](#build). The macOS version is new and has had little testing.
+Get the file for your system from the
+[latest release](https://github.com/xvilo/roomferry/releases/latest):
+
+- **Windows** 10 (1809) or later: run `RoomFerry-…-setup.exe`.
+- **macOS** 13 or later, Apple or Intel: unzip `RoomFerry-…-macos.zip` and move RoomFerry
+  to Applications. Apple hasn't checked the app, so macOS blocks it the first time. Open
+  **System Settings → Privacy & Security** and choose **Open Anyway**.
+- **Linux** on a 64-bit Intel or AMD computer: unpack `RoomFerry-…-linux-x86_64.tar.gz` and
+  run `./roomferry`. It works on most desktop distributions since 2020 (glibc 2.31 or later) and
+  needs `pulseaudio-utils`. It doesn't run on Alpine and other systems without glibc.
+
+Then choose a room and select **Start streaming**. The macOS and Linux versions are newer
+and have had less testing.
 
 ## Questions
 
@@ -66,12 +76,17 @@ you haven't used RoomFerry for a minute and nothing is streaming. **Restart to u
 the pop-up does it right away.
 
 Right-click the tray icon to check now or to turn off **Update automatically**. Copies that
-you built yourself don't update.
+you built yourself don't update, and neither do the macOS and Linux versions: download the
+new release for those.
 
 ## Good to know
 
 Starting RoomFerry again opens the pop-up of the running one. That helps on desktops
 without a tray, such as GNOME without the AppIndicator extension.
+
+On Linux, the window can stay empty on a computer without a graphics card, such as a
+virtual machine, if its graphics drivers (Mesa) are older than version 24. Start RoomFerry
+with `VK_DRIVER_FILES=/none ./roomferry` to use OpenGL instead of Vulkan.
 
 ## Build
 

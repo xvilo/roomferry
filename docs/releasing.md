@@ -1,14 +1,15 @@
-# Releasing for Windows
+# Releasing
 
 ## Make a release
 
 1. Set `version` in `Cargo.toml` and run `cargo check`, so `Cargo.lock` follows. Commit.
 2. Tag and push: `git tag v0.1.0`, then `git push origin main v0.1.0`.
-3. The **Release** workflow tests, builds and packages the app, then drafts a GitHub
-   release with the installer and its checksum.
-4. Download the installer from the draft, try it, and publish the draft.
+3. The **Release** workflow tests, builds and packages the app for Windows, macOS and
+   Linux. If all three succeed, it drafts a GitHub release with the files and their
+   checksums.
+4. Download the files from the draft, try them, and publish the draft.
 
-Publishing is what sends the update to everyone: installed copies pick it up within a day
+Publishing is what sends the update to everyone on Windows: installed copies pick it up within a day
 or so. They ignore drafts, pre-releases and tags without a release, and only look at the
 release GitHub marks as **latest**. Keep the installer's name, `RoomFerry-<version>-setup.exe`,
 because the app reads the version from it.
@@ -17,10 +18,30 @@ A release can't be recalled from computers that already installed it. To undo on
 higher version. Anyone who can publish releases here can run code on users' computers, so
 protect the GitHub account with two-factor authentication.
 
-Running the workflow by hand from the **Actions** tab builds the installer without
-making a release.
+Running the workflow by hand from the **Actions** tab builds everything without making a
+release. It also opens the Linux program on several distributions, so do that after changing
+its packaging.
 
-## Build the installer locally
+## Build the Linux package locally
+
+The script runs in a container, because the program needs at least the glibc version it was
+built with:
+
+```sh
+docker run --rm -v "$PWD:/src" -v "$HOME/.cargo:/root/.cargo" -v "$HOME/.rustup:/root/.rustup" \
+  -e CARGO_TARGET_DIR=/src/target/portable -e PATH=/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+  ubuntu:20.04 /src/scripts/linux/package.sh
+```
+
+The result is in `dist/linux`.
+
+## Build the macOS app locally
+
+`scripts/macos/bundle.sh` makes `dist/RoomFerry.app` on a Mac. It is not signed with an
+Apple Developer ID, so macOS blocks downloaded copies until the user allows them. Set
+`SIGN_IDENTITY` to sign it with one; the workflow doesn't do that or notarize the app yet.
+
+## Build the Windows installer locally
 
 ```powershell
 cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -32,7 +53,7 @@ The result is in `dist\release`. Use it for testing only: an exe built on your o
 contains paths with your user name. Share the one that GitHub builds. The script
 downloads Inno Setup, checks its hash and does not install it.
 
-## Turn on signing with Azure Artifact Signing
+## Turn on Windows signing with Azure Artifact Signing
 
 Signing is off until `SIGNING` is set. Azure accepts organisations in the EU, but
 individuals only in the US and Canada; see

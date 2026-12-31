@@ -179,9 +179,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ubuntu-20.04, image: "ubuntu:20.04" }
+          - { name: ubuntu-20.04, image: "ubuntu:20.04", mode: no-window }
+          - { name: ubuntu-22.04, image: "ubuntu:22.04", mode: opengl }
           - { name: ubuntu-24.04, image: "ubuntu:24.04" }
-          - { name: debian-12, image: "debian:12" }
+          - { name: debian-12, image: "debian:12", mode: opengl }
+          - { name: debian-13, image: "debian:13" }
           - { name: fedora, image: "fedora:latest" }
           - { name: arch, image: "archlinux:latest" }
           - { name: opensuse, image: "opensuse/tumbleweed:latest" }
@@ -194,7 +196,7 @@ jobs:
           name: package-linux
           path: package
       - timeout-minutes: 10
-        run: docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} sh -c 'scripts/linux/smoke.sh package/*.tar.gz check'
+        run: docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} sh -c 'scripts/linux/smoke.sh package/*.tar.gz check ${{ matrix.mode }}'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
