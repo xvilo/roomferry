@@ -17,6 +17,8 @@ use gpui::{
 
 use crate::engine::{Command, Engine, Login, Snapshot};
 
+#[cfg(windows)]
+use self::window::{settle_on_primary, win32_handle};
 use self::{
     theme::Theme,
     widgets::button,
