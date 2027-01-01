@@ -56,6 +56,9 @@ impl Config {
         if let Ok(players) = std::env::var("ROOMFERRY_PLAYERS") {
             config.players = players.split(',').map(|p| p.trim().to_owned()).collect();
         }
+        if let Ok(service) = std::env::var("ROOMFERRY_SONOS_SERVICE") {
+            config.sonos.service = Some(service);
+        }
         Ok(config)
     }
 
@@ -91,6 +94,10 @@ pub mod secrets {
     use super::Tokens;
 
     fn entry() -> keyring::Result<keyring::Entry> {
+        // The engine tests load and clear the login, which must never be the one of
+        // the person running them.
+        #[cfg(test)]
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
         keyring::Entry::new("RoomFerry", "sonos-refresh-token")
     }
 
@@ -130,6 +137,18 @@ mod tests {
         let config = Config::load(&file("none")).unwrap();
         assert!(config.mute_here && config.auto_update);
         assert_eq!(config.buffer_ms, 300);
+    }
+
+    #[test]
+    fn a_file_from_before_the_sign_in_service_still_loads() {
+        let path = file("old");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = r#"{"sonos": {"client_id": "", "client_secret": "", "redirect_uri": ""}}"#;
+        std::fs::write(&path, old).unwrap();
+
+        let config = Config::load(&path).unwrap();
+        assert!(!config.sonos.has_own_credentials());
+        assert_eq!(config.sonos.service, None);
     }
 
     #[test]

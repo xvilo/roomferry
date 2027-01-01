@@ -113,6 +113,7 @@ This runs a fake household and prints a `ROOMFERRY_PLAYERS=…` value; start Roo
 with that variable set. `MOCK_LOCKED=1` makes it demand a sign-in, and
 `ROOMFERRY_KEEP_OPEN=1` keeps the pop-up open. `ROOMFERRY_UPDATE_URL` makes an installed
 copy look for updates at another address, which answers like GitHub's `releases/latest`.
+`ROOMFERRY_SONOS_SERVICE` does the same for the [Sonos sign-in](docs/sonos-login.md).
 
 ```
 cargo test --workspace                 # no hardware needed
@@ -136,7 +137,8 @@ cargo run -p roomferry-audio --example loopback
 
 `roomferry/config.json` in the user configuration folder. `players` lists speaker
 addresses for networks that block discovery. `buffer_ms` adds buffering if playback
-stutters. `auto_update` turns automatic updates on or off. `sonos` holds [sign-in credentials](docs/sonos-login.md).
+stutters. `auto_update` turns automatic updates on or off. `sonos` is only needed to
+[sign in with your own Sonos developer credentials](docs/sonos-login.md).
 
 ## Licence
 
