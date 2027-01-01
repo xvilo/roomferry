@@ -1,0 +1,172 @@
+//! Captures this computer's sound and keeps Sonos playing it.
+
+use std::time::{Duration, Instant};
+
+use roomferry_audio::{Server, Stream, prefer};
+use roomferry_sonos::PlayState;
+
+use super::{Streaming, Worker, text};
+use crate::config::Config;
+
+const TITLE: &str = "RoomFerry";
+/// How long players get to open the stream before we call it a problem.
+const GRACE: Duration = Duration::from_secs(8);
+
+pub(super) struct Live {
+    pub(super) stream: Stream,
+    /// Coordinator of the group we play on.
+    pub(super) room: String,
+    pub(super) url: String,
+    pub(super) since: Instant,
+    /// Consecutive polls in which the group had another source loaded.
+    pub(super) replaced: u8,
+}
+
+impl Worker {
+    pub(super) fn refresh_sources(&mut self) {
+        match roomferry_audio::sources() {
+            Ok(sources) => {
+                self.state.source = prefer(&sources, self.config.source.as_deref()).cloned();
+                self.state.sources = sources;
+            }
+            Err(e) => self.state.notice = Some(format!("Could not list audio devices: {e}")),
+        }
+    }
+
+    pub(super) fn set_source(&mut self, id: String) -> Result<(), String> {
+        self.config.source = Some(id.clone());
+        Config::update(|c| c.source = Some(id));
+        self.refresh_sources();
+        if self.live.is_some() {
+            self.stop();
+            self.start_stream()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn start_stream(&mut self) -> Result<(), String> {
+        if self.live.is_some() {
+            return Ok(());
+        }
+        self.state.notice = None;
+        let source = self
+            .state
+            .source
+            .clone()
+            .ok_or("Choose an audio device first.")?;
+        let selected = self.state.selected.clone().ok_or("Choose a room first.")?;
+        let group = self
+            .group_with(&selected)
+            .ok_or("That room is no longer available.")?;
+        if self.server.is_none() {
+            let preroll = Duration::from_millis(self.config.buffer_ms.min(5000));
+            self.server = Some(Server::start(preroll).map_err(text)?);
+        }
+        let server = self.server.as_ref().unwrap();
+        let ip = group
+            .coordinator()
+            .and_then(|p| p.ip.as_ref()?.parse().ok());
+        let url = server.url_for(ip).map_err(text)?;
+        let stream = Stream::start(&source, server, self.config.mute_here).map_err(text)?;
+        self.state.streaming = Streaming::Connecting;
+        self.publish();
+        if let Err(e) = self.backend().play_stream(&group, &url, TITLE) {
+            self.state.streaming = Streaming::Off;
+            return Err(text(e));
+        }
+        self.live = Some(Live {
+            stream,
+            room: group.coordinator,
+            url,
+            since: Instant::now(),
+            replaced: 0,
+        });
+        self.next_poll = Instant::now() + Duration::from_secs(1);
+        Ok(())
+    }
+
+    pub(super) fn stop(&mut self) {
+        let Some(live) = self.live.take() else { return };
+        if let Some(group) = self.group_with(&live.room)
+            && let Err(e) = self.backend().stop_stream(&group, &live.url)
+        {
+            log::warn!("stop: {e}");
+        }
+        self.end_stream();
+    }
+
+    pub(super) fn end_stream(&mut self) {
+        self.live = None;
+        self.state.streaming = Streaming::Off;
+        self.state.level = 0.0;
+    }
+
+    /// Someone may pick other music in the Sonos app; let go when that happens.
+    pub(super) fn check_still_ours(&mut self) {
+        let Some(live) = &self.live else { return };
+        let (room, url) = (live.room.clone(), live.url.clone());
+        if live.since.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        let Some(group) = self.group_with(&room) else {
+            return;
+        };
+        let ours = self.backend().is_current(&group, &url);
+        let Some(live) = &mut self.live else { return };
+        match ours {
+            Ok(Some(false)) => live.replaced += 1,
+            Ok(_) => live.replaced = 0,
+            Err(e) => log::warn!("status: {e}"),
+        }
+        if live.replaced >= 2 {
+            self.state.notice = Some(format!("{} switched to another source.", group.name()));
+            self.end_stream();
+        }
+    }
+
+    pub(super) fn watch_stream(&mut self) {
+        let capturing = self.live.as_mut().is_some_and(|l| l.stream.keep_alive());
+        let (Some(live), Some(server)) = (&self.live, &self.server) else {
+            return;
+        };
+        // Quantised so that tiny changes don't redraw the window.
+        self.state.level = (live.stream.take_level().sqrt() * 50.0).round() / 50.0;
+        if !capturing {
+            self.stop();
+            self.refresh_sources();
+            self.state.notice = Some("The audio device stopped working. Start again.".into());
+            return;
+        }
+        if server.connected() > 0 {
+            self.state.streaming = Streaming::Live;
+        } else {
+            let was_live = self.state.streaming == Streaming::Live;
+            self.state.streaming = Streaming::Connecting;
+            if !was_live && live.since.elapsed() > GRACE {
+                let port = server.port();
+                let paused = self.group_with(&live.room).is_some_and(|g| {
+                    g.state == PlayState::Idle && live.since.elapsed() > GRACE * 4
+                });
+                self.state.notice = Some(if paused {
+                    "Playback was stopped on Sonos.".into()
+                } else {
+                    format!(
+                        "Sonos can't reach this computer. Allow RoomFerry in your firewall (TCP port {port})."
+                    )
+                });
+                if paused {
+                    self.stop();
+                }
+                return;
+            }
+        }
+        if server.take_ran_out() {
+            let (room, url) = (live.room.clone(), live.url.clone());
+            if let Some(group) = self.group_with(&room)
+                && let Err(e) = self.backend().play_stream(&group, &url, TITLE)
+            {
+                self.state.notice = Some(text(e));
+            }
+        }
+    }
+}
