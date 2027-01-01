@@ -7,7 +7,7 @@ use roomferry_sonos::{Backend, Error, Group};
 use super::{Connection, Handled, Via, Worker, text};
 use crate::config::secrets;
 
-/// How soon after a volume change to read back what the rooms made of it.
+/// How soon after a change to read back what the rooms made of it.
 const SETTLE: Duration = Duration::from_millis(400);
 
 /// The group with the room `wanted` in it, or else the first one.
@@ -179,8 +179,6 @@ impl Worker {
 
     /// Follow the audio if its coordinator just left the group.
     pub(super) fn after_regroup(&mut self, from: &Group, moved: &str) {
-        // Players need a moment before the topology they report is up to date.
-        std::thread::sleep(Duration::from_millis(400));
         if from.coordinator == moved
             && let Some(heir) = from.members.iter().find(|p| p.id != moved)
         {
@@ -191,7 +189,8 @@ impl Worker {
                 self.state.selected = Some(heir.id.clone());
             }
         }
-        self.poll();
+        // Players need a moment before the topology they report is up to date.
+        self.next_poll = Instant::now() + SETTLE;
     }
 
     pub(super) fn set_volume(&mut self, group: &str, volume: u8) -> Handled {
