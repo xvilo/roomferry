@@ -10,6 +10,13 @@ use crate::config::secrets;
 /// How soon after a volume change to read back what the rooms made of it.
 const SETTLE: Duration = Duration::from_millis(400);
 
+/// The group with the room `wanted` in it, or else the first one.
+fn group_to_select<'a>(groups: &'a [Group], wanted: Option<&str>) -> Option<&'a Group> {
+    wanted
+        .and_then(|id| groups.iter().find(|g| g.contains(id)))
+        .or(groups.first())
+}
+
 impl Worker {
     pub(super) fn backend(&mut self) -> &mut dyn Backend {
         match (&mut self.cloud, self.via) {
@@ -87,9 +94,7 @@ impl Worker {
             .map(|l| &l.room)
             .or(self.state.selected.as_ref())
             .or(self.config.room.as_ref());
-        let group = wanted
-            .and_then(|id| self.state.groups.iter().find(|g| g.contains(id)))
-            .or(self.state.groups.first());
+        let group = group_to_select(&self.state.groups, wanted.map(String::as_str));
         self.state.selected = group.map(|g| g.coordinator.clone());
     }
 
@@ -224,6 +229,23 @@ mod tests {
         Command,
         tests::{Household, group_of, id},
     };
+
+    #[test]
+    fn the_wanted_room_decides_the_group_even_when_it_is_not_the_coordinator() {
+        let home = Household::start(&["A", "B", "C"]);
+        group_a_and_b(&home);
+        let state = home.engine.snapshot();
+        let select =
+            |wanted| super::group_to_select(&state.groups, wanted).map(|g| g.coordinator.clone());
+        let (a, b) = (id(&state, "A"), id(&state, "B"));
+        assert_eq!(select(Some(b.as_str())), Some(a));
+        assert_eq!(
+            select(Some("gone")),
+            Some(state.groups[0].coordinator.clone())
+        );
+        assert_eq!(select(None), Some(state.groups[0].coordinator.clone()));
+        assert!(super::group_to_select(&[], Some(b.as_str())).is_none());
+    }
 
     fn volume_on_sonos(home: &Household, room: &str) -> Option<u8> {
         let groups = home.on_sonos();

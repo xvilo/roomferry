@@ -8,6 +8,11 @@ use crate::update::{self, Ready, Version};
 /// How long the app must be unused before it updates by itself.
 const IDLE: Duration = Duration::from_secs(60);
 
+/// Whether installing an update now would interrupt nobody.
+fn not_in_use(streaming: bool, signing_in: bool, popup_open: bool, untouched: Duration) -> bool {
+    !streaming && !signing_in && !popup_open && untouched > IDLE
+}
+
 impl Worker {
     pub(super) fn watch_update(&mut self) {
         if !self.config.auto_update || !update::supported() {
@@ -16,10 +21,12 @@ impl Worker {
         if Instant::now() >= self.next_update_check {
             self.check_for_update();
         }
-        let unused = self.live.is_none()
-            && self.login.is_none()
-            && !self.popup_open
-            && self.last_used.elapsed() > IDLE;
+        let unused = not_in_use(
+            self.live.is_some(),
+            self.login.is_some(),
+            self.popup_open,
+            self.last_used.elapsed(),
+        );
         let version = self.update.as_ref().map(|u| u.version.to_string());
         if unused
             && matches!(self.state.update, Update::Ready(_))
@@ -117,5 +124,23 @@ impl Worker {
     pub(super) fn update_failed(&mut self, error: &str) -> Handled {
         self.show_ready_update();
         Err(format!("Update not installed: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_waits_until_nobody_is_using_the_app() {
+        let long = IDLE * 2;
+        assert!(not_in_use(false, false, false, long));
+        assert!(!not_in_use(true, false, false, long), "while streaming");
+        assert!(!not_in_use(false, true, false, long), "while signing in");
+        assert!(
+            !not_in_use(false, false, true, long),
+            "with the pop-up open"
+        );
+        assert!(!not_in_use(false, false, false, IDLE), "right after use");
     }
 }

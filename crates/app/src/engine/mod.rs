@@ -371,6 +371,36 @@ pub(crate) mod tests {
         group.unwrap().clone()
     }
 
+    #[test]
+    fn a_dragged_slider_sends_only_where_it_ended() {
+        let volume = |group: &str, volume| Command::Volume {
+            group: group.into(),
+            volume,
+        };
+        let room = |volume| Command::PlayerVolume {
+            player: "A".into(),
+            volume,
+        };
+        let sent = vec![
+            volume("A", 1),
+            volume("A", 2),
+            room(3),
+            room(4),
+            volume("B", 5),
+            Command::Stop,
+            volume("B", 6),
+        ];
+        let kept: Vec<String> = coalesce(sent).iter().map(|c| format!("{c:?}")).collect();
+        let expected = [
+            volume("A", 2),
+            room(4),
+            volume("B", 5),
+            Command::Stop,
+            volume("B", 6),
+        ];
+        assert_eq!(kept, expected.map(|c| format!("{c:?}")));
+    }
+
     /// Needs a virtual audio device: `cargo test -p roomferry -- --ignored`.
     #[test]
     #[ignore = "captures from a real audio device"]

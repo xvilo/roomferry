@@ -19,6 +19,45 @@ pub(super) struct Live {
     pub(super) since: Instant,
     /// Consecutive polls in which the group had another source loaded.
     pub(super) replaced: u8,
+    listeners: Listeners,
+}
+
+/// Why no player is fetching the audio.
+#[derive(Debug, PartialEq, Eq)]
+enum Problem {
+    /// Nothing ever connected, which a firewall on this computer usually causes.
+    Unreachable,
+    /// Someone stopped playback on Sonos.
+    Stopped,
+}
+
+/// Keeps track of whether players fetch the audio.
+struct Listeners {
+    since: Instant,
+    live: bool,
+}
+
+impl Listeners {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            live: false,
+        }
+    }
+
+    /// `connected` is the number of players fetching audio at `now`; `idle_on_sonos`
+    /// is whether Sonos says the group isn't playing.
+    fn check(&mut self, connected: usize, idle_on_sonos: bool, now: Instant) -> Option<Problem> {
+        let was_live = std::mem::replace(&mut self.live, connected > 0);
+        let quiet = now.duration_since(self.since);
+        if self.live || was_live || quiet <= GRACE {
+            None
+        } else if idle_on_sonos && quiet > GRACE * 4 {
+            Some(Problem::Stopped)
+        } else {
+            Some(Problem::Unreachable)
+        }
+    }
 }
 
 impl Worker {
@@ -78,6 +117,7 @@ impl Worker {
             url,
             since: Instant::now(),
             replaced: 0,
+            listeners: Listeners::new(Instant::now()),
         });
         self.next_poll = Instant::now() + Duration::from_secs(1);
         Ok(())
@@ -124,7 +164,12 @@ impl Worker {
 
     pub(super) fn watch_stream(&mut self) {
         let capturing = self.live.as_mut().is_some_and(|l| l.stream.keep_alive());
-        let (Some(live), Some(server)) = (&self.live, &self.server) else {
+        let idle_on_sonos = self
+            .live
+            .as_ref()
+            .and_then(|live| self.group_with(&live.room))
+            .is_some_and(|group| group.state == PlayState::Idle);
+        let (Some(live), Some(server)) = (&mut self.live, &self.server) else {
             return;
         };
         // Quantised so that tiny changes don't redraw the window.
@@ -135,28 +180,29 @@ impl Worker {
             self.state.notice = Some("The audio device stopped working. Start again.".into());
             return;
         }
-        if server.connected() > 0 {
-            self.state.streaming = Streaming::Live;
+        let connected = server.connected();
+        self.state.streaming = if connected > 0 {
+            Streaming::Live
         } else {
-            let was_live = self.state.streaming == Streaming::Live;
-            self.state.streaming = Streaming::Connecting;
-            if !was_live && live.since.elapsed() > GRACE {
-                let port = server.port();
-                let paused = self.group_with(&live.room).is_some_and(|g| {
-                    g.state == PlayState::Idle && live.since.elapsed() > GRACE * 4
-                });
-                self.state.notice = Some(if paused {
-                    "Playback was stopped on Sonos.".into()
-                } else {
-                    format!(
-                        "Sonos can't reach this computer. Allow RoomFerry in your firewall (TCP port {port})."
-                    )
-                });
-                if paused {
-                    self.stop();
-                }
+            Streaming::Connecting
+        };
+        match live
+            .listeners
+            .check(connected, idle_on_sonos, Instant::now())
+        {
+            Some(Problem::Stopped) => {
+                self.state.notice = Some("Playback was stopped on Sonos.".into());
+                self.stop();
                 return;
             }
+            Some(Problem::Unreachable) => {
+                let port = server.port();
+                self.state.notice = Some(format!(
+                    "Sonos can't reach this computer. Allow RoomFerry in your firewall (TCP port {port})."
+                ));
+                return;
+            }
+            None => {}
         }
         if server.take_ran_out() {
             let (room, url) = (live.room.clone(), live.url.clone());
@@ -216,5 +262,39 @@ impl Worker {
             live.stream.set_mute_here(mute);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn players_get_time_to_connect() {
+        let start = Instant::now();
+        let mut listeners = Listeners::new(start);
+        assert_eq!(listeners.check(0, false, start + GRACE), None);
+        assert_eq!(
+            listeners.check(0, false, start + GRACE + SECOND),
+            Some(Problem::Unreachable)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_sonos_stopped_ends() {
+        let start = Instant::now();
+        let mut listeners = Listeners::new(start);
+        let late = start + GRACE * 4 + SECOND;
+        assert_eq!(listeners.check(0, true, late), Some(Problem::Stopped));
+        assert_eq!(listeners.check(0, false, late), Some(Problem::Unreachable));
+    }
+
+    #[test]
+    fn a_stream_with_listeners_is_fine() {
+        let start = Instant::now();
+        let mut listeners = Listeners::new(start);
+        assert_eq!(listeners.check(1, true, start + GRACE * 10), None);
     }
 }
