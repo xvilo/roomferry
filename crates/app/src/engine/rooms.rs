@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use roomferry_sonos::{Backend, Error, Group};
 
 use super::{Connection, Handled, Via, Worker, text};
-use crate::config::{Config, secrets};
+use crate::config::secrets;
 
 /// How soon after a volume change to read back what the rooms made of it.
 const SETTLE: Duration = Duration::from_millis(400);
@@ -120,9 +120,8 @@ impl Worker {
             .as_ref()
             .is_some_and(|l| l.room != group.coordinator);
         self.state.selected = Some(group.coordinator.clone());
-        self.config.room = self.state.selected.clone();
-        let room = self.config.room.clone();
-        Config::update(|c| c.room = room);
+        let room = self.state.selected.clone();
+        self.remember(|c| c.room = room.clone());
         if moved {
             self.stop();
             self.start_stream()?;
@@ -216,5 +215,81 @@ impl Worker {
             g.muted = muted;
         }
         self.with_group(group, |b, g| b.set_muted(g, muted))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{
+        Command,
+        tests::{Household, group_of, id},
+    };
+
+    fn volume_on_sonos(home: &Household, room: &str) -> Option<u8> {
+        let groups = home.on_sonos();
+        let mut players = groups.iter().flat_map(|g| &g.members);
+        players.find(|p| p.name == room).unwrap().volume
+    }
+
+    /// Puts B in A's group and returns the ids of A, B and the group.
+    fn group_a_and_b(home: &Household) -> (String, String, String) {
+        let state = home.engine.snapshot();
+        let (a, b, group) = (id(&state, "A"), id(&state, "B"), group_of(&state, "A").id);
+        home.send(Command::Join {
+            player: b.clone(),
+            group: group.clone(),
+        });
+        let state = home.wait("grouping", |s| group_of(s, "A").members.len() == 2);
+        (a, b, group_of(&state, "A").id)
+    }
+
+    #[test]
+    fn a_room_in_a_group_has_its_own_volume() {
+        let home = Household::start(&["A", "B"]);
+        let (_, b, _) = group_a_and_b(&home);
+        home.send(Command::PlayerVolume {
+            player: b,
+            volume: 41,
+        });
+        home.wait("room volume", |_| volume_on_sonos(&home, "B") == Some(41));
+        assert_ne!(volume_on_sonos(&home, "A"), Some(41));
+    }
+
+    #[test]
+    fn group_volume_and_mute_reach_sonos() {
+        let home = Household::start(&["A"]);
+        let group = group_of(&home.engine.snapshot(), "A").id;
+        home.send(Command::Volume {
+            group: group.clone(),
+            volume: 63,
+        });
+        home.send(Command::Mute { group, muted: true });
+        home.wait("volume and mute", |_| {
+            let group = &home.on_sonos()[0];
+            (group.volume, group.muted) == (Some(63), true)
+        });
+    }
+
+    #[test]
+    fn the_selection_follows_the_rooms_that_stay() {
+        let home = Household::start(&["A", "B"]);
+        let (a, b, _) = group_a_and_b(&home);
+        home.send(Command::Select(a.clone()));
+        home.wait("selection", |s| s.selected.as_deref() == Some(a.as_str()));
+        home.send(Command::Leave { player: a });
+        let state = home.wait("ungrouping", |s| s.groups.len() == 2);
+        assert_eq!(state.selected.as_deref(), Some(b.as_str()));
+    }
+
+    #[test]
+    fn a_room_that_is_gone_is_reported() {
+        let home = Household::start(&["A"]);
+        home.send(Command::PlayerVolume {
+            player: "gone".into(),
+            volume: 10,
+        });
+        home.wait("a notice", |s| {
+            s.notice.as_deref() == Some("That room is no longer available.")
+        });
     }
 }

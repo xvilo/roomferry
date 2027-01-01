@@ -8,6 +8,7 @@ mod streaming;
 mod updates;
 
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -19,7 +20,7 @@ use roomferry_sonos::{CloudBackend, LocalBackend, PendingLogin};
 pub use self::state::{Command, Connection, Login, Snapshot, Streaming, Update, Via};
 use self::streaming::Live;
 use crate::{
-    config::{Config, secrets},
+    config::{self, Config, secrets},
     login::CallbackListener,
     update::Ready,
 };
@@ -33,6 +34,11 @@ pub struct Engine {
 impl Engine {
     /// Returns the engine and a channel that signals when the snapshot changed.
     pub fn start() -> (Self, async_channel::Receiver<()>) {
+        Self::start_with(config::path())
+    }
+
+    /// `settings` is the file to read the settings from and keep them in.
+    fn start_with(settings: PathBuf) -> (Self, async_channel::Receiver<()>) {
         let (commands, rx) = unbounded();
         let (changed, on_change) = async_channel::bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
@@ -42,7 +48,7 @@ impl Engine {
         };
         std::thread::Builder::new()
             .name("engine".into())
-            .spawn(move || Worker::new(commands, snapshot, changed).run(&rx))
+            .spawn(move || Worker::new(commands, snapshot, changed, settings).run(&rx))
             .expect("spawn engine thread");
         (engine, on_change)
     }
@@ -73,6 +79,8 @@ struct Worker {
     changed: async_channel::Sender<()>,
     state: Snapshot,
     config: Config,
+    /// The file `config` came from.
+    settings: PathBuf,
     local: LocalBackend,
     cloud: Option<CloudBackend>,
     via: Via,
@@ -94,9 +102,10 @@ impl Worker {
         commands: Sender<Command>,
         shared: Arc<Mutex<Snapshot>>,
         changed: async_channel::Sender<()>,
+        settings: PathBuf,
     ) -> Self {
         let mut state = Snapshot::default();
-        let config = Config::load().unwrap_or_else(|e| {
+        let config = Config::load(&settings).unwrap_or_else(|e| {
             state.notice = Some(format!("Settings file ignored: {e}"));
             Config::default()
         });
@@ -109,6 +118,7 @@ impl Worker {
             state,
             local: LocalBackend::new(config.players.clone()),
             config,
+            settings,
             cloud: None,
             via: Via::Local,
             login: None,
@@ -215,6 +225,12 @@ impl Worker {
         }
     }
 
+    /// Changes a setting for this run and in the settings file.
+    fn remember(&mut self, change: impl Fn(&mut Config)) {
+        change(&mut self.config);
+        Config::update(&self.settings, change);
+    }
+
     fn refresh(&mut self) -> Handled {
         self.refresh_sources();
         self.next_local_try = Instant::now();
@@ -268,14 +284,66 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::atomic::Ordering;
+pub(crate) mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    use roomferry_sonos::mock::MockHousehold;
+    use roomferry_sonos::{Backend, Group, mock::MockHousehold};
 
     use super::*;
 
-    fn wait(engine: &Engine, what: &str, check: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    /// A pretend Sonos system with an engine that controls it.
+    pub struct Household {
+        pub house: MockHousehold,
+        pub engine: Engine,
+        settings: PathBuf,
+    }
+
+    impl Household {
+        pub fn start(rooms: &[&str]) -> Self {
+            static STARTED: AtomicU32 = AtomicU32::new(0);
+            let house = MockHousehold::start(rooms).unwrap();
+            let settings = std::env::temp_dir().join(format!(
+                "roomferry-test-{}-{}.json",
+                std::process::id(),
+                STARTED.fetch_add(1, Ordering::Relaxed)
+            ));
+            let config = Config {
+                players: house.hosts(),
+                ..Config::default()
+            };
+            std::fs::write(&settings, serde_json::to_vec(&config).unwrap()).unwrap();
+            let (engine, _changes) = Engine::start_with(settings.clone());
+            let household = Self {
+                house,
+                engine,
+                settings,
+            };
+            household.wait("discovery", |s| s.groups.len() == rooms.len());
+            household
+        }
+
+        pub fn wait(&self, what: &str, check: impl Fn(&Snapshot) -> bool) -> Snapshot {
+            wait(&self.engine, what, check)
+        }
+
+        pub fn send(&self, command: Command) {
+            self.engine.send(command);
+        }
+
+        /// What the players themselves report, without going through the engine.
+        pub fn on_sonos(&self) -> Vec<Group> {
+            LocalBackend::new(self.house.hosts()).groups().unwrap()
+        }
+    }
+
+    impl Drop for Household {
+        fn drop(&mut self) {
+            self.engine.shutdown();
+            let _ = std::fs::remove_file(&self.settings);
+        }
+    }
+
+    pub fn wait(engine: &Engine, what: &str, check: impl Fn(&Snapshot) -> bool) -> Snapshot {
         let begin = Instant::now();
         loop {
             let state = engine.snapshot();
@@ -290,27 +358,25 @@ mod tests {
         }
     }
 
-    fn id(state: &Snapshot, room: &str) -> String {
+    pub fn id(state: &Snapshot, room: &str) -> String {
         let mut players = state.groups.iter().flat_map(|g| &g.members);
         players.find(|p| p.name == room).unwrap().id.clone()
+    }
+
+    pub fn group_of(state: &Snapshot, room: &str) -> Group {
+        let group = state
+            .groups
+            .iter()
+            .find(|g| g.members.iter().any(|p| p.name == room));
+        group.unwrap().clone()
     }
 
     /// Needs a virtual audio device: `cargo test -p roomferry -- --ignored`.
     #[test]
     #[ignore = "captures from a real audio device"]
     fn streams_follow_regrouping_and_stop_cleanly() {
-        let house = MockHousehold::start(&["A", "B", "C"]).unwrap();
-        let config =
-            std::env::temp_dir().join(format!("roomferry-test-{}.json", std::process::id()));
-        // SAFETY: set before the engine thread starts; this is the only test using them.
-        unsafe {
-            std::env::set_var("ROOMFERRY_PLAYERS", house.hosts().join(","));
-            std::env::set_var("ROOMFERRY_CONFIG", &config);
-        }
-        let (engine, _changes) = Engine::start();
-        let state = wait(&engine, "discovery", |s| {
-            s.groups.len() == 3 && s.source.is_some()
-        });
+        let Household { house, engine, .. } = &Household::start(&["A", "B", "C"]);
+        let state = wait(engine, "a source", |s| s.source.is_some());
         let (a, b) = (id(&state, "A"), id(&state, "B"));
         let before = house.uri("A");
 
@@ -326,32 +392,31 @@ mod tests {
             player: b.clone(),
             group,
         });
-        wait(&engine, "grouping", |s| s.groups.len() == 2);
+        wait(engine, "grouping", |s| s.groups.len() == 2);
 
         engine.send(Command::Start);
-        wait(&engine, "streaming", |s| s.streaming == Streaming::Live);
+        wait(engine, "streaming", |s| s.streaming == Streaming::Live);
         std::thread::sleep(Duration::from_millis(500));
         assert!(house.received.load(Ordering::Relaxed) > 20_000);
 
         // The room we stream to leaves; the audio must carry on in the other one.
         engine.send(Command::Leave { player: a.clone() });
-        let state = wait(&engine, "ungrouping", |s| s.groups.len() == 3);
+        let state = wait(engine, "ungrouping", |s| s.groups.len() == 3);
         assert_eq!(state.selected.as_deref(), Some(b.as_str()));
         let received = house.received.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(500));
         assert!(house.received.load(Ordering::Relaxed) > received);
 
         engine.send(Command::Stop);
-        wait(&engine, "stopping", |s| s.streaming == Streaming::Off);
+        wait(engine, "stopping", |s| s.streaming == Streaming::Off);
 
         // A single room gets its old source back.
         engine.send(Command::Select(a));
         let old = house.uri("A");
         engine.send(Command::Start);
-        wait(&engine, "second stream", |s| s.streaming == Streaming::Live);
+        wait(engine, "second stream", |s| s.streaming == Streaming::Live);
         assert_ne!(house.uri("A"), old);
         engine.shutdown();
         assert!(!house.uri("A").contains("roomferry.wav"), "was {before}");
-        let _ = std::fs::remove_file(config);
     }
 }

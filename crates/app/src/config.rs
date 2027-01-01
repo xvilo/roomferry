@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use roomferry_sonos::{ClientConfig, Tokens};
 use serde::{Deserialize, Serialize};
@@ -51,8 +51,8 @@ pub fn path() -> PathBuf {
 
 impl Config {
     /// `Err` when a file exists but can't be read, so it is never overwritten.
-    pub fn load() -> anyhow::Result<Self> {
-        let mut config: Self = match std::fs::read(path()) {
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let mut config: Self = match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(e.into()),
@@ -64,10 +64,9 @@ impl Config {
     }
 
     /// Change one setting in the file, keeping edits the user made meanwhile.
-    pub fn update(change: impl FnOnce(&mut Self)) {
+    pub fn update(path: &Path, change: impl FnOnce(&mut Self)) {
         let result = (|| -> anyhow::Result<()> {
-            let path = path();
-            let mut config: Self = match std::fs::read(&path) {
+            let mut config: Self = match std::fs::read(path) {
                 Ok(bytes) => serde_json::from_slice(&bytes)?,
                 Err(_) => Self::default(),
             };

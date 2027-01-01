@@ -768,8 +768,9 @@ impl Popup {
                 ))
                 .child(button("settings", "Open settings file", false, theme).on_click(
                     |_, _, cx| {
-                        config::Config::update(|_| {});
-                        cx.open_with_system(&config::path());
+                        let path = config::path();
+                        config::Config::update(&path, |_| {});
+                        cx.open_with_system(&path);
                     },
                 ))
                 .child(

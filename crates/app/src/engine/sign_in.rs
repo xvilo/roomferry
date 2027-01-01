@@ -31,7 +31,7 @@ impl Worker {
 
     pub(super) fn sign_in(&mut self) -> Result<(), String> {
         // Pick up credentials that were just added to the file.
-        self.config.sonos = Config::load().map_err(text)?.sonos;
+        self.config.sonos = Config::load(&self.settings).map_err(text)?.sonos;
         self.update_login_state();
         let pending = PendingLogin::new(self.config.sonos.clone()).map_err(text)?;
         self.login = None;

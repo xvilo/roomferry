@@ -3,10 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::{Command, Handled, Update, Worker, text};
-use crate::{
-    config::Config,
-    update::{self, Ready, Version},
-};
+use crate::update::{self, Ready, Version};
 
 /// How long the app must be unused before it updates by itself.
 const IDLE: Duration = Duration::from_secs(60);
@@ -28,8 +25,7 @@ impl Worker {
             && matches!(self.state.update, Update::Ready(_))
             && self.config.update_tried != version
         {
-            self.config.update_tried = version.clone();
-            Config::update(|c| c.update_tried = version);
+            self.remember(|c| c.update_tried = version.clone());
             let _ = self.install_update(false);
         }
     }
@@ -104,9 +100,8 @@ impl Worker {
 
     pub(super) fn toggle_auto_update(&mut self) -> Handled {
         let on = !self.config.auto_update;
-        self.config.auto_update = on;
+        self.remember(|c| c.auto_update = on);
         self.state.auto_update = on;
-        Config::update(|c| c.auto_update = on);
         Ok(())
     }
 

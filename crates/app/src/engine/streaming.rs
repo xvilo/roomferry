@@ -6,7 +6,6 @@ use roomferry_audio::{DriverInstall, Server, Stream, prefer};
 use roomferry_sonos::PlayState;
 
 use super::{Command, Handled, Streaming, Worker, text};
-use crate::config::Config;
 
 const TITLE: &str = "RoomFerry";
 /// How long players get to open the stream before we call it a problem.
@@ -34,8 +33,7 @@ impl Worker {
     }
 
     pub(super) fn set_source(&mut self, id: String) -> Result<(), String> {
-        self.config.source = Some(id.clone());
-        Config::update(|c| c.source = Some(id));
+        self.remember(|c| c.source = Some(id.clone()));
         self.refresh_sources();
         if self.live.is_some() {
             self.stop();
@@ -212,9 +210,8 @@ impl Worker {
     }
 
     pub(super) fn set_mute_here(&mut self, mute: bool) -> Handled {
-        self.config.mute_here = mute;
+        self.remember(|c| c.mute_here = mute);
         self.state.mute_here = mute;
-        Config::update(|c| c.mute_here = mute);
         if let Some(live) = &mut self.live {
             live.stream.set_mute_here(mute);
         }
