@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use roomferry_sonos::{ClientConfig, Tokens};
 use serde::{Deserialize, Serialize};
@@ -51,26 +51,26 @@ pub fn path() -> PathBuf {
 
 impl Config {
     /// `Err` when a file exists but can't be read, so it is never overwritten.
-    pub fn load() -> anyhow::Result<Self> {
-        let mut config: Self = match std::fs::read(path()) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(e) => return Err(e.into()),
-        };
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let mut config = Self::read(path)?;
         if let Ok(players) = std::env::var("ROOMFERRY_PLAYERS") {
             config.players = players.split(',').map(|p| p.trim().to_owned()).collect();
         }
         Ok(config)
     }
 
+    fn read(path: &Path) -> anyhow::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Change one setting in the file, keeping edits the user made meanwhile.
-    pub fn update(change: impl FnOnce(&mut Self)) {
+    pub fn update(path: &Path, change: impl FnOnce(&mut Self)) {
         let result = (|| -> anyhow::Result<()> {
-            let path = path();
-            let mut config: Self = match std::fs::read(&path) {
-                Ok(bytes) => serde_json::from_slice(&bytes)?,
-                Err(_) => Self::default(),
-            };
+            let mut config = Self::read(path)?;
             change(&mut config);
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
@@ -112,5 +112,52 @@ pub mod secrets {
 
     pub fn clear() {
         let _ = entry().and_then(|e| e.delete_credential());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(test: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("roomferry-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        folder.join("settings").join("config.json")
+    }
+
+    #[test]
+    fn without_a_file_the_defaults_apply() {
+        let config = Config::load(&file("none")).unwrap();
+        assert!(config.mute_here && config.auto_update);
+        assert_eq!(config.buffer_ms, 300);
+    }
+
+    #[test]
+    fn a_change_keeps_what_the_user_wrote_in_the_file() {
+        let path = file("change");
+        Config::update(&path, |c| c.room = Some("kitchen".into()));
+        let mut edited = Config::load(&path).unwrap();
+        edited.buffer_ms = 900;
+        std::fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+
+        Config::update(&path, |c| c.mute_here = false);
+
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.room.as_deref(), Some("kitchen"));
+        assert_eq!(config.buffer_ms, 900);
+        assert!(!config.mute_here);
+    }
+
+    #[test]
+    fn a_file_with_a_mistake_is_left_alone() {
+        let path = file("broken");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let broken = r#"{"room": "kitchen", "buffer_ms": }"#;
+        std::fs::write(&path, broken).unwrap();
+
+        assert!(Config::load(&path).is_err());
+        Config::update(&path, |c| c.mute_here = false);
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     }
 }

@@ -1,180 +1,15 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+//! The official Control API, which needs a Sonos account. auth.rs signs in.
 
-use base64::{Engine, engine::general_purpose::STANDARD, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::{Deserialize, Serialize};
+mod auth;
+
 use serde_json::{Value, json};
 
+pub use self::auth::{ClientConfig, PendingLogin, Tokens};
+use self::auth::{encode, now, request_tokens};
 use crate::{Backend, Error, Group, PlayState, Player, Result};
 
-const AUTHORIZE: &str = "https://api.sonos.com/login/v3/oauth";
-const TOKEN: &str = "https://api.sonos.com/login/v3/oauth/access";
 const API: &str = "https://api.ws.sonos.com/control/api/v1";
 const APP_ID: &str = "app.roomferry.desktop";
-
-/// Credentials of a Control API integration from <https://developer.sonos.com>.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClientConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    /// Sonos only accepts public HTTPS addresses. See docs/sonos-login.md.
-    pub redirect_uri: String,
-}
-
-impl ClientConfig {
-    pub fn is_complete(&self) -> bool {
-        ![&self.client_id, &self.client_secret, &self.redirect_uri]
-            .iter()
-            .any(|s| s.trim().is_empty())
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Tokens {
-    pub access_token: String,
-    pub refresh_token: String,
-    /// Unix seconds.
-    pub expires_at: u64,
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-fn decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(b)) => {
-                out.push(b);
-                i += 2;
-            }
-            (b'+', _) => out.push(b' '),
-            (b, _) => out.push(b),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// A browser login in progress.
-pub struct PendingLogin {
-    config: ClientConfig,
-    state: String,
-}
-
-impl PendingLogin {
-    pub fn new(config: ClientConfig) -> Result<Self> {
-        if !config.is_complete() {
-            return Err(Error::Invalid(
-                "Sonos developer credentials are not set up".into(),
-            ));
-        }
-        let mut random = [0u8; 24];
-        getrandom::fill(&mut random).map_err(|e| Error::Invalid(e.to_string()))?;
-        Ok(Self {
-            config,
-            state: URL_SAFE_NO_PAD.encode(random),
-        })
-    }
-
-    pub fn authorize_url(&self) -> String {
-        format!(
-            "{AUTHORIZE}?client_id={}&response_type=code&state={}&scope=playback-control-all&redirect_uri={}",
-            encode(&self.config.client_id),
-            encode(&self.state),
-            encode(&self.config.redirect_uri),
-        )
-    }
-
-    /// Finish with the address the browser ended up on (or just its query string).
-    pub fn finish(&self, redirected: &str) -> Result<Tokens> {
-        let code = self.code_from(redirected)?;
-        request_tokens(
-            &self.config,
-            &format!(
-                "grant_type=authorization_code&code={}&redirect_uri={}",
-                encode(&code),
-                encode(&self.config.redirect_uri)
-            ),
-            None,
-        )
-    }
-
-    fn code_from(&self, redirected: &str) -> Result<String> {
-        let query = redirected.trim();
-        let query = query.split_once('?').map_or(query, |(_, q)| q);
-        let query = query.split('#').next().unwrap_or("");
-        let get = |name: &str| {
-            query.split('&').find_map(|pair| {
-                let (k, v) = pair.split_once('=')?;
-                (k == name).then(|| decode(v))
-            })
-        };
-        if let Some(error) = get("error") {
-            return Err(Error::Invalid(format!(
-                "Sonos declined the sign-in: {error}"
-            )));
-        }
-        // Guards against a code from someone else's login being injected.
-        if get("state").as_deref() != Some(&self.state) {
-            return Err(Error::Invalid(
-                "that address is not from this sign-in".into(),
-            ));
-        }
-        get("code").ok_or_else(|| Error::Invalid("that address has no sign-in code".into()))
-    }
-}
-
-fn request_tokens(config: &ClientConfig, body: &str, old_refresh: Option<&str>) -> Result<Tokens> {
-    let basic = STANDARD.encode(format!("{}:{}", config.client_id, config.client_secret));
-    let mut response = crate::agent(15_000)
-        .post(TOKEN)
-        .header(
-            "Content-Type",
-            "application/x-www-form-urlencoded;charset=utf-8",
-        )
-        .header("Authorization", format!("Basic {basic}"))
-        .send(body)?;
-    let status = response.status().as_u16();
-    match status {
-        200 => {}
-        400 | 401 | 403 => return Err(Error::LoginRequired),
-        _ => {
-            return Err(Error::Protocol(format!(
-                "sign-in failed with HTTP {status}"
-            )));
-        }
-    }
-    let reply: Value = response.body_mut().read_json()?;
-    let text = |k: &str| reply[k].as_str().map(str::to_owned);
-    Ok(Tokens {
-        access_token: text("access_token")
-            .ok_or_else(|| Error::Protocol("no access token".into()))?,
-        refresh_token: text("refresh_token")
-            .or_else(|| old_refresh.map(Into::into))
-            .ok_or_else(|| Error::Protocol("no refresh token".into()))?,
-        expires_at: now() + reply["expires_in"].as_u64().unwrap_or(3600),
-    })
-}
 
 /// The official Control API. Commands go through Sonos' servers, but players still
 /// fetch the audio stream directly from this computer.
@@ -183,6 +18,9 @@ pub struct CloudBackend {
     config: ClientConfig,
     tokens: Tokens,
     on_refresh: Box<dyn Fn(&Tokens) + Send>,
+    /// Addresses of the Control API and of the server that gives out tokens.
+    api: String,
+    token: String,
 }
 
 impl CloudBackend {
@@ -197,6 +35,8 @@ impl CloudBackend {
             config,
             tokens,
             on_refresh: Box::new(on_refresh),
+            api: API.into(),
+            token: auth::TOKEN.into(),
         }
     }
 
@@ -205,7 +45,12 @@ impl CloudBackend {
             "grant_type=refresh_token&refresh_token={}",
             encode(&self.tokens.refresh_token)
         );
-        self.tokens = request_tokens(&self.config, &body, Some(&self.tokens.refresh_token))?;
+        self.tokens = request_tokens(
+            &self.config,
+            &self.token,
+            &body,
+            Some(&self.tokens.refresh_token),
+        )?;
         (self.on_refresh)(&self.tokens);
         Ok(())
     }
@@ -216,7 +61,7 @@ impl CloudBackend {
         }
         let mut refreshed = false;
         loop {
-            let url = format!("{API}{path}");
+            let url = format!("{}{path}", self.api);
             let auth = format!("Bearer {}", self.tokens.access_token);
             let mut response = match &body {
                 Some(body) => self
@@ -399,34 +244,158 @@ impl Backend for CloudBackend {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+    };
+
     use super::*;
 
-    fn pending() -> PendingLogin {
-        PendingLogin::new(ClientConfig {
-            client_id: "id".into(),
-            client_secret: "s".into(),
-            redirect_uri: "https://example.com/cb?x=1".into(),
-        })
-        .unwrap()
+    /// A stand-in for Sonos' servers. It knows one household with the rooms A and B in
+    /// one group, and accepts the access token "fresh".
+    struct FakeSonos {
+        address: String,
+        /// Every request as `METHOD path body`, the body without spaces.
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeSonos {
+        fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let seen = requests.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let _ = Self::serve(stream, &seen);
+                }
+            });
+            Self { address, requests }
+        }
+
+        fn serve(stream: std::net::TcpStream, seen: &Mutex<Vec<String>>) -> Option<()> {
+            let mut reader = BufReader::new(stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).ok()?;
+            let mut parts = first.split(' ');
+            let (method, path) = (parts.next()?, parts.next()?);
+            let (mut length, mut authorization) = (0, String::new());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).ok()?;
+                let lower = line.to_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().ok()?;
+                } else if lower.starts_with("authorization:") {
+                    authorization = line[14..].trim().to_owned();
+                } else if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).ok()?;
+            let body = String::from_utf8(body).ok()?;
+            let sent: String = body.split_whitespace().collect();
+            seen.lock().unwrap().push(format!("{method} {path} {sent}"));
+
+            let (status, reply) = Self::answer(path, &authorization, &body);
+            let reply = reply.to_string();
+            let head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            );
+            reader.get_mut().write_all((head + &reply).as_bytes()).ok()
+        }
+
+        fn answer(path: &str, authorization: &str, body: &str) -> (u16, Value) {
+            if path == "/token" {
+                return if body.contains("refresh_token=good") {
+                    (200, json!({"access_token": "fresh", "expires_in": 3600}))
+                } else {
+                    (400, json!({"error": "invalid_grant"}))
+                };
+            }
+            if authorization != "Bearer fresh" {
+                return (401, Value::Null);
+            }
+            let reply = match path {
+                "/households" => json!({"households": [{"id": "home"}]}),
+                "/households/home/groups" => json!({
+                    "players": [{"id": "A", "name": "Attic"}, {"id": "B", "name": "Bath"}],
+                    "groups": [{"id": "A:1", "coordinatorId": "A", "playerIds": ["A", "B"]}],
+                }),
+                "/groups/A%3A1/groupVolume" => json!({"volume": 30, "muted": true}),
+                "/players/A/playerVolume" => json!({"volume": 20}),
+                "/players/B/playerVolume" => json!({"volume": 40}),
+                _ => return (404, json!({"errorCode": "ERROR_RESOURCE_GONE"})),
+            };
+            (200, reply)
+        }
+
+        /// A backend that talks to this server instead of Sonos.
+        fn backend(&self, access: &str, refresh: &str) -> (CloudBackend, Arc<Mutex<Vec<String>>>) {
+            let stored = Arc::new(Mutex::new(Vec::new()));
+            let store = stored.clone();
+            let tokens = Tokens {
+                access_token: access.into(),
+                refresh_token: refresh.into(),
+                expires_at: now() + 3600,
+            };
+            let mut backend = CloudBackend::new(ClientConfig::default(), tokens, move |tokens| {
+                store.lock().unwrap().push(tokens.access_token.clone());
+            });
+            backend.api = self.address.clone();
+            backend.token = format!("{}/token", self.address);
+            (backend, stored)
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().unwrap().clone()
+        }
     }
 
     #[test]
-    fn redirect_uri_is_encoded() {
-        let url = pending().authorize_url();
-        assert!(url.ends_with("redirect_uri=https%3A%2F%2Fexample.com%2Fcb%3Fx%3D1"));
+    fn reads_rooms_with_the_volume_of_the_group_and_of_each_room() {
+        let sonos = FakeSonos::start();
+        let (mut backend, _) = sonos.backend("fresh", "good");
+        let groups = backend.groups().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name(), "Attic + Bath");
+        assert_eq!((groups[0].volume, groups[0].muted), (Some(30), true));
+        let volumes: Vec<_> = groups[0].members.iter().map(|p| p.volume).collect();
+        assert_eq!(volumes, [Some(20), Some(40)]);
     }
 
     #[test]
-    fn accepts_only_matching_state() {
-        let login = pending();
-        let good = format!("https://example.com/cb?state={}&code=a%2Fb", login.state);
-        assert_eq!(login.code_from(&good).unwrap(), "a/b");
-        assert!(
-            login
-                .code_from("https://example.com/cb?state=nope&code=x")
-                .is_err()
+    fn a_room_volume_goes_to_that_room() {
+        let sonos = FakeSonos::start();
+        let (mut backend, _) = sonos.backend("fresh", "good");
+        let groups = backend.groups().unwrap();
+        backend
+            .set_player_volume(&groups[0].members[1], 41)
+            .unwrap();
+        assert_eq!(
+            sonos.requests().last().unwrap(),
+            r#"POST /players/B/playerVolume {"volume":41}"#
         );
-        assert!(login.code_from("https://example.com/cb?code=x").is_err());
+    }
+
+    #[test]
+    fn an_old_token_is_renewed_and_the_new_one_is_stored() {
+        let sonos = FakeSonos::start();
+        let (mut backend, stored) = sonos.backend("old", "good");
+        assert_eq!(backend.groups().unwrap().len(), 1);
+        assert_eq!(*stored.lock().unwrap(), ["fresh"]);
+        assert_eq!(backend.tokens.refresh_token, "good");
+    }
+
+    #[test]
+    fn a_login_that_sonos_no_longer_accepts_asks_to_sign_in_again() {
+        let sonos = FakeSonos::start();
+        let (mut backend, stored) = sonos.backend("old", "revoked");
+        assert!(matches!(backend.groups(), Err(Error::LoginRequired)));
+        assert!(stored.lock().unwrap().is_empty());
     }
 
     #[test]

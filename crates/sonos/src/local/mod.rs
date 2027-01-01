@@ -1,3 +1,5 @@
+mod topology;
+
 use std::{collections::HashMap, time::Duration};
 
 use crate::{
@@ -60,45 +62,44 @@ impl LocalBackend {
             .ok_or_else(|| Error::Invalid("that room is no longer available".into()))
     }
 
+    /// Calls `action` of `service` on `player`, with the argument every action takes.
+    fn control(
+        &self,
+        service: Service,
+        player: &str,
+        action: &str,
+        args: &[(&str, &str)],
+    ) -> Result<soap::Reply> {
+        let mut all = vec![("InstanceID", "0")];
+        all.extend_from_slice(args);
+        call(&self.agent, self.host(player)?, service, action, &all)
+    }
+
+    /// What plays: on the coordinator of a group.
     fn av(&self, player: &str, action: &str, args: &[(&str, &str)]) -> Result<soap::Reply> {
-        let mut all = vec![("InstanceID", "0")];
-        all.extend_from_slice(args);
-        call(
-            &self.agent,
-            self.host(player)?,
-            Service::AvTransport,
-            action,
-            &all,
-        )
+        self.control(Service::AvTransport, player, action, args)
     }
 
-    fn volume(&self, player: &str, action: &str, args: &[(&str, &str)]) -> Result<soap::Reply> {
-        let mut all = vec![("InstanceID", "0")];
-        all.extend_from_slice(args);
-        call(
-            &self.agent,
-            self.host(player)?,
-            Service::GroupRenderingControl,
-            action,
-            &all,
-        )
+    /// Volume and mute of a whole group: on its coordinator.
+    fn group_volume(
+        &self,
+        coordinator: &str,
+        action: &str,
+        args: &[(&str, &str)],
+    ) -> Result<soap::Reply> {
+        self.control(Service::GroupRenderingControl, coordinator, action, args)
     }
 
-    fn player_volume(
+    /// Volume of one room.
+    fn room_volume(
         &self,
         player: &str,
         action: &str,
         args: &[(&str, &str)],
     ) -> Result<soap::Reply> {
-        let mut all = vec![("InstanceID", "0"), ("Channel", "Master")];
+        let mut all = vec![("Channel", "Master")];
         all.extend_from_slice(args);
-        call(
-            &self.agent,
-            self.host(player)?,
-            Service::RenderingControl,
-            action,
-            &all,
-        )
+        self.control(Service::RenderingControl, player, action, &all)
     }
 
     fn topology(&self, found: &Found) -> Result<Vec<Group>> {
@@ -112,7 +113,7 @@ impl LocalBackend {
         let state = reply
             .get("ZoneGroupState")
             .ok_or_else(|| Error::Protocol("no ZoneGroupState".into()))?;
-        parse_topology(state, &found.household)
+        topology::parse(state, &found.household)
     }
 
     /// Hand playback to another member so the coordinator can go without silencing the rest.
@@ -209,9 +210,9 @@ impl Backend for LocalBackend {
 
     fn set_volume(&mut self, group: &Group, volume: u8) -> Result<()> {
         // The snapshot keeps the balance between rooms when the group volume moves.
-        self.volume(&group.coordinator, "SnapshotGroupVolume", &[])?;
+        self.group_volume(&group.coordinator, "SnapshotGroupVolume", &[])?;
         let volume = volume.min(100).to_string();
-        self.volume(
+        self.group_volume(
             &group.coordinator,
             "SetGroupVolume",
             &[("DesiredVolume", &volume)],
@@ -221,13 +222,13 @@ impl Backend for LocalBackend {
 
     fn set_player_volume(&mut self, player: &Player, volume: u8) -> Result<()> {
         let volume = volume.min(100).to_string();
-        self.player_volume(&player.id, "SetVolume", &[("DesiredVolume", &volume)])?;
+        self.room_volume(&player.id, "SetVolume", &[("DesiredVolume", &volume)])?;
         Ok(())
     }
 
     fn set_muted(&mut self, group: &Group, muted: bool) -> Result<()> {
         let muted = if muted { "1" } else { "0" };
-        self.volume(
+        self.group_volume(
             &group.coordinator,
             "SetGroupMute",
             &[("DesiredMute", muted)],
@@ -302,18 +303,18 @@ impl LocalBackend {
             if group.members.len() > 1 {
                 for player in &mut group.members {
                     player.volume = self
-                        .player_volume(&player.id, "GetVolume", &[])
+                        .room_volume(&player.id, "GetVolume", &[])
                         .ok()
                         .and_then(|r| r.get("CurrentVolume")?.parse().ok());
                 }
             }
             let id = group.coordinator.clone();
             group.volume = self
-                .volume(&id, "GetGroupVolume", &[])
+                .group_volume(&id, "GetGroupVolume", &[])
                 .ok()
                 .and_then(|r| r.get("CurrentVolume")?.parse().ok());
             group.muted = self
-                .volume(&id, "GetGroupMute", &[])
+                .group_volume(&id, "GetGroupMute", &[])
                 .is_ok_and(|r| r.get("CurrentMute") == Some("1"));
             if let Ok(info) = self.av(&id, "GetTransportInfo", &[])
                 && let Some("PLAYING" | "TRANSITIONING") = info.get("CurrentTransportState")
@@ -333,74 +334,9 @@ fn didl(url: &str, title: &str) -> String {
     )
 }
 
-fn parse_topology(xml: &str, household: &str) -> Result<Vec<Group>> {
-    let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Protocol(e.to_string()))?;
-    let mut groups = Vec::new();
-    for node in doc.descendants().filter(|n| n.has_tag_name("ZoneGroup")) {
-        let mut group = Group {
-            id: node.attribute("ID").unwrap_or_default().into(),
-            coordinator: node.attribute("Coordinator").unwrap_or_default().into(),
-            members: Vec::new(),
-            volume: None,
-            muted: false,
-            state: PlayState::Idle,
-        };
-        for member in node
-            .children()
-            .filter(|n| n.has_tag_name("ZoneGroupMember"))
-        {
-            // Hidden members are the second half of a stereo pair, a Sub, a Boost, etc.
-            // Surrounds are nested `Satellite` elements and never reach this loop.
-            if member.attribute("Invisible") == Some("1") {
-                continue;
-            }
-            let (Some(id), Some(location)) =
-                (member.attribute("UUID"), member.attribute("Location"))
-            else {
-                continue;
-            };
-            group.members.push(Player {
-                id: id.into(),
-                name: member.attribute("ZoneName").unwrap_or("Sonos").into(),
-                ip: location
-                    .strip_prefix("http://")
-                    .and_then(|l| l.split('/').next())
-                    .map(Into::into),
-                household: household.into(),
-                volume: None,
-            });
-        }
-        if !group.members.is_empty() {
-            group.sort_members();
-            groups.push(group);
-        }
-    }
-    groups.sort_by_key(|g| g.name().to_lowercase());
-    Ok(groups)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn topology_hides_bonded_speakers_and_puts_coordinator_first() {
-        let xml = r#"<ZoneGroupState><ZoneGroups>
-          <ZoneGroup Coordinator="B" ID="B:1">
-            <ZoneGroupMember UUID="A" Location="http://10.0.0.1:1400/x.xml" ZoneName="Attic"/>
-            <ZoneGroupMember UUID="B" Location="http://10.0.0.2:1400/x.xml" ZoneName="Kitchen"/>
-            <ZoneGroupMember UUID="C" Location="http://10.0.0.3:1400/x.xml" ZoneName="Kitchen" Invisible="1"/>
-          </ZoneGroup>
-          <ZoneGroup Coordinator="D" ID="D:1">
-            <ZoneGroupMember UUID="D" Location="http://10.0.0.4:1400/x.xml" ZoneName="Beam">
-              <Satellite UUID="E" Location="http://10.0.0.5:1400/x.xml" ZoneName="Beam" Invisible="1"/>
-            </ZoneGroupMember>
-          </ZoneGroup></ZoneGroups><VanishedDevices/></ZoneGroupState>"#;
-        let groups = parse_topology(xml, "hh").unwrap();
-        assert_eq!(groups[0].name(), "Beam");
-        assert_eq!(groups[1].name(), "Kitchen + Attic");
-        assert_eq!(groups.len(), 2);
-    }
 
     #[test]
     fn didl_is_valid_xml() {
@@ -512,5 +448,31 @@ mod household_tests {
         let groups = sonos.groups().unwrap();
         assert_eq!(player(&groups, "B").volume, Some(41));
         assert_ne!(player(&groups, "A").volume, Some(41));
+    }
+
+    #[test]
+    fn the_group_volume_moves_every_room_and_keeps_the_balance() {
+        let house = MockHousehold::start(&["A", "B"]).unwrap();
+        let mut sonos = LocalBackend::new(house.hosts());
+        let groups = sonos.groups().unwrap();
+        sonos
+            .join(
+                &player(&groups, "B"),
+                group_of(&groups, "B"),
+                group_of(&groups, "A"),
+            )
+            .unwrap();
+        let groups = sonos.groups().unwrap();
+        sonos.set_player_volume(&player(&groups, "A"), 20).unwrap();
+        sonos.set_player_volume(&player(&groups, "B"), 40).unwrap();
+        let groups = sonos.groups().unwrap();
+        assert_eq!(group_of(&groups, "A").volume, Some(30));
+
+        sonos.set_volume(group_of(&groups, "A"), 50).unwrap();
+
+        let groups = sonos.groups().unwrap();
+        assert_eq!(group_of(&groups, "A").volume, Some(50));
+        assert_eq!(player(&groups, "A").volume, Some(40));
+        assert_eq!(player(&groups, "B").volume, Some(60));
     }
 }
