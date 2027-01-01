@@ -69,14 +69,16 @@ audio from this computer.
 
 ## Updates
 
-The installed Windows app asks GitHub once a day whether a newer release is published. It
-downloads the installer, compares it with the checksum GitHub lists, and installs it once
+RoomFerry asks GitHub once a day whether a newer release is published. It downloads the
+file for your system, compares it with the checksum GitHub lists, and installs it once
 you haven't used RoomFerry for a minute and nothing is streaming. **Restart to update** in
-the pop-up does it right away.
+the pop-up does it right away. On macOS it also checks that the new app is signed by
+RoomFerry's developer.
 
 Right-click the tray icon to check now or to turn off **Update automatically**. Copies that
-you built yourself don't update, and neither do the macOS and Linux versions: download the
-new release for those.
+you built yourself don't update. On Linux the update replaces the files in the folder you
+unpacked, so you need to be allowed to write there. The macOS and Linux versions up to
+0.2.1 can't update themselves: download the next release once.
 
 ## Good to know
 
