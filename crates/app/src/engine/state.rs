@@ -73,9 +73,7 @@ pub enum Connection {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Login {
-    /// No developer credentials in the settings file.
     #[default]
-    NotConfigured,
     SignedOut,
     WaitingForBrowser,
     SignedIn,

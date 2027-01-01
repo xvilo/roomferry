@@ -137,13 +137,7 @@ impl Worker {
     }
 
     fn run(mut self, commands: &Receiver<Command>) {
-        if let Some(tokens) = self
-            .config
-            .sonos
-            .is_complete()
-            .then(secrets::load)
-            .flatten()
-        {
+        if let Some(tokens) = secrets::load() {
             self.use_cloud(tokens);
         }
         self.update_login_state();

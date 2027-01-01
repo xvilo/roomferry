@@ -14,10 +14,8 @@ impl Worker {
             Login::SignedIn
         } else if self.login.is_some() {
             Login::WaitingForBrowser
-        } else if self.config.sonos.is_complete() {
-            Login::SignedOut
         } else {
-            Login::NotConfigured
+            Login::SignedOut
         };
     }
 
@@ -32,7 +30,6 @@ impl Worker {
     pub(super) fn sign_in(&mut self) -> Result<(), String> {
         // Pick up credentials that were just added to the file.
         self.config.sonos = Config::load(&self.settings).map_err(text)?.sonos;
-        self.update_login_state();
         let pending = PendingLogin::new(self.config.sonos.clone()).map_err(text)?;
         self.login = None;
         let commands = self.commands.clone();
@@ -52,8 +49,11 @@ impl Worker {
         };
         let tokens = match pending.finish(address) {
             Ok(tokens) => tokens,
-            Err(Error::LoginRequired) => {
+            Err(Error::LoginRequired) if self.config.sonos.has_own_credentials() => {
                 return Err("Sonos rejected the sign-in. Check the developer credentials.".into());
+            }
+            Err(Error::LoginRequired) => {
+                return Err("The sign-in was refused. Choose Sign in to try again.".into());
             }
             Err(e) => return Err(text(e)),
         };

@@ -10,10 +10,7 @@ use super::{
     theme::Theme,
     widgets::{button, checkbox, icon_button, level},
 };
-use crate::{
-    config,
-    engine::{Command, Connection, Login, Snapshot, Streaming},
-};
+use crate::engine::{Command, Connection, Login, Snapshot, Streaming};
 
 impl Popup {
     pub(super) fn group_card(
@@ -306,22 +303,6 @@ impl Popup {
                     button("cancel", "Cancel", false, theme)
                         .on_click(cx.listener(|this, _, _, _| this.send(Command::CancelSignIn))),
                 ),
-            Login::NotConfigured => row
-                .child(div().w_full().text_xs().text_color(theme.muted).child(
-                    "Signing in needs Sonos developer keys in the settings file.",
-                ))
-                .child(button("settings", "Open settings file", false, theme).on_click(
-                    |_, _, cx| {
-                        let path = config::path();
-                        config::Config::update(&path, |_| {});
-                        cx.open_with_system(&path);
-                    },
-                ))
-                .child(
-                    button("sign-in", "Sign in", false, theme)
-                        .on_click(cx.listener(|this, _, _, _| this.send(Command::SignIn))),
-                )
-                .child(retry),
         }
     }
 }
