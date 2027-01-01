@@ -25,7 +25,8 @@ pub(super) struct Live {
 /// Why no player is fetching the audio.
 #[derive(Debug, PartialEq, Eq)]
 enum Problem {
-    /// Nothing ever connected, which a firewall on this computer usually causes.
+    /// No player has fetched audio for a while, which a firewall on this computer
+    /// usually causes.
     Unreachable,
     /// Someone stopped playback on Sonos.
     Stopped,
@@ -33,28 +34,37 @@ enum Problem {
 
 /// Keeps track of whether players fetch the audio.
 struct Listeners {
-    since: Instant,
-    live: bool,
+    /// When a player last fetched audio, or when the stream started.
+    heard: Instant,
+    reported: bool,
 }
 
 impl Listeners {
     fn new(now: Instant) -> Self {
         Self {
-            since: now,
-            live: false,
+            heard: now,
+            reported: false,
         }
     }
 
     /// `connected` is the number of players fetching audio at `now`; `idle_on_sonos`
-    /// is whether Sonos says the group isn't playing.
+    /// is whether Sonos says the group isn't playing. Being unreachable is reported
+    /// once per silence, so the notice stays away after the user dismissed it.
     fn check(&mut self, connected: usize, idle_on_sonos: bool, now: Instant) -> Option<Problem> {
-        let was_live = std::mem::replace(&mut self.live, connected > 0);
-        let quiet = now.duration_since(self.since);
-        if self.live || was_live || quiet <= GRACE {
+        if connected > 0 {
+            self.heard = now;
+            self.reported = false;
+            return None;
+        }
+        let quiet = now.duration_since(self.heard);
+        if quiet <= GRACE {
             None
         } else if idle_on_sonos && quiet > GRACE * 4 {
             Some(Problem::Stopped)
+        } else if self.reported {
+            None
         } else {
+            self.reported = true;
             Some(Problem::Unreachable)
         }
     }
@@ -289,6 +299,29 @@ mod tests {
         let late = start + GRACE * 4 + SECOND;
         assert_eq!(listeners.check(0, true, late), Some(Problem::Stopped));
         assert_eq!(listeners.check(0, false, late), Some(Problem::Unreachable));
+    }
+
+    #[test]
+    fn the_firewall_notice_comes_once_so_it_can_be_dismissed() {
+        let start = Instant::now();
+        let mut listeners = Listeners::new(start);
+        let late = start + GRACE + SECOND;
+        assert_eq!(listeners.check(0, false, late), Some(Problem::Unreachable));
+        assert_eq!(listeners.check(0, false, late + SECOND), None);
+    }
+
+    #[test]
+    fn a_short_gap_in_a_running_stream_is_not_a_firewall_problem() {
+        let start = Instant::now();
+        let mut listeners = Listeners::new(start);
+        let later = start + GRACE * 5;
+        assert_eq!(listeners.check(1, false, later), None);
+        assert_eq!(listeners.check(0, false, later + SECOND), None);
+        assert_eq!(listeners.check(0, false, later + SECOND * 2), None);
+        assert_eq!(
+            listeners.check(0, false, later + GRACE + SECOND),
+            Some(Problem::Unreachable)
+        );
     }
 
     #[test]
