@@ -18,8 +18,7 @@ Get the file for your system from the
 
 - **Windows** 10 (1809) or later: run `RoomFerry-…-setup.exe`.
 - **macOS** 13 or later, Apple or Intel: unzip `RoomFerry-…-macos.zip` and move RoomFerry
-  to Applications. Apple hasn't checked the app, so macOS blocks it the first time. Open
-  **System Settings → Privacy & Security** and choose **Open Anyway**.
+  to Applications.
 - **Linux** on a 64-bit Intel or AMD computer: unpack `RoomFerry-…-linux-x86_64.tar.gz` and
   run `./roomferry`. It works on most desktop distributions since 2020 (glibc 2.31 or later) and
   needs `pulseaudio-utils`. It doesn't run on Alpine and other systems without glibc.
