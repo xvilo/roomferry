@@ -65,6 +65,33 @@ pub(crate) fn kind_of(name: &str) -> Kind {
     }
 }
 
+/// The outputs in what `pactl list sinks` prints, the virtual ones first. `own` is the
+/// name of the sink that RoomFerry makes.
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) fn pulse_sinks(list: &str, own: &str) -> Vec<Source> {
+    let mut sources = Vec::new();
+    let mut id = None;
+    for line in list.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("Name: ") {
+            id = Some(name.to_owned());
+        } else if let Some(name) = line.strip_prefix("Description: ")
+            && let Some(id) = id.take()
+        {
+            sources.push(Source {
+                kind: if id == own {
+                    Kind::Virtual
+                } else {
+                    kind_of(name)
+                },
+                id,
+                name: name.to_owned(),
+            });
+        }
+    }
+    sources.sort_by_key(|s| (s.kind != Kind::Virtual, s.name.clone()));
+    sources
+}
+
 /// Sort key that lists the most useful sources first.
 pub(crate) fn order(source: &Source) -> (usize, String) {
     let rank = match source.kind {
@@ -108,6 +135,32 @@ mod tests {
             name: name.into(),
             kind: kind_of(name),
         }
+    }
+
+    #[test]
+    fn reads_the_outputs_that_pactl_lists() {
+        let list = "Sink #55
+\tState: SUSPENDED
+\tName: alsa_output.pci-0000_00_1f.3.analog-stereo
+\tDescription: Built-in Audio Analog Stereo
+\tDriver: PipeWire
+\tProperties:
+\t\tdevice.description = \"Built-in Audio\"
+Sink #71
+\tState: RUNNING
+\tName: roomferry
+\tDescription: RoomFerry
+";
+        let sinks = pulse_sinks(list, "roomferry");
+        let found: Vec<_> = sinks.iter().map(|s| (s.id.as_str(), s.kind)).collect();
+        assert_eq!(
+            found,
+            [
+                ("roomferry", Kind::Virtual),
+                ("alsa_output.pci-0000_00_1f.3.analog-stereo", Kind::Output),
+            ]
+        );
+        assert_eq!(sinks[1].name, "Built-in Audio Analog Stereo");
     }
 
     #[test]

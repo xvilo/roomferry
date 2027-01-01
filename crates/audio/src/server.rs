@@ -184,3 +184,24 @@ fn wav_header() -> Vec<u8> {
     h.extend(DATA_BYTES.to_le_bytes());
     h
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_header_describes_48_khz_16_bit_stereo() {
+        let header = wav_header();
+        let u16_at = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
+        let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+        assert_eq!(header.len(), 44);
+        assert_eq!(
+            (&header[..4], &header[8..16]),
+            (&b"RIFF"[..], &b"WAVEfmt "[..])
+        );
+        assert_eq!((u16_at(20), u16_at(22), u16_at(34)), (1, 2, 16));
+        assert_eq!((u32_at(24), u32_at(28), u16_at(32)), (48_000, 192_000, 4));
+        assert_eq!(&header[36..40], b"data");
+        assert_eq!(u32_at(4), u32_at(40) + 36);
+    }
+}

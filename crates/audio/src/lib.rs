@@ -2,23 +2,20 @@
 
 #[cfg(any(windows, target_os = "macos"))]
 mod capture_cpal;
-#[cfg(target_os = "linux")]
-mod capture_pulse;
 mod convert;
 mod device;
 #[cfg(windows)]
 mod mute;
+#[cfg_attr(windows, path = "platform/windows.rs")]
+#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
+#[cfg_attr(target_os = "linux", path = "platform/linux.rs")]
+mod platform;
 mod server;
 mod stream;
 
 pub use device::{DriverInstall, Kind, Source, Support, prefer, setup_url};
 pub use server::Server;
 pub use stream::Stream;
-
-#[cfg(any(windows, target_os = "macos"))]
-use capture_cpal as platform;
-#[cfg(target_os = "linux")]
-use capture_pulse as platform;
 
 pub use platform::{VirtualDevice, default_output, install_driver, route_system_audio, sources};
 

@@ -1,4 +1,4 @@
-//! Linux capture. `pactl` and `parec` work the same on PulseAudio and on PipeWire's
+//! Linux: capture with `pactl` and `parec`, which work the same on PulseAudio and on PipeWire's
 //! PulseAudio server, and avoid linking against either.
 
 use std::{
@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context, bail};
 use crossbeam_channel::Sender;
 
-use crate::{Capture, DriverInstall, Kind, Packet, RATE, Source, Support, device::kind_of};
+use crate::{Capture, DriverInstall, Packet, RATE, Source, Support, device::pulse_sinks};
 
 const SINK: &str = "roomferry";
 const MISSING: &str = "pactl not found; install pulseaudio-utils";
@@ -99,28 +99,7 @@ pub fn default_output() -> Option<String> {
 }
 
 pub fn sources() -> anyhow::Result<Vec<Source>> {
-    let list = pactl(&["list", "sinks"])?;
-    let mut sources = Vec::new();
-    let mut id = None;
-    for line in list.lines().map(str::trim) {
-        if let Some(name) = line.strip_prefix("Name: ") {
-            id = Some(name.to_owned());
-        } else if let Some(name) = line.strip_prefix("Description: ")
-            && let Some(id) = id.take()
-        {
-            sources.push(Source {
-                kind: if id == SINK {
-                    Kind::Virtual
-                } else {
-                    kind_of(name)
-                },
-                id,
-                name: name.to_owned(),
-            });
-        }
-    }
-    sources.sort_by_key(|s| (s.kind != Kind::Virtual, s.name.clone()));
-    Ok(sources)
+    Ok(pulse_sinks(&pactl(&["list", "sinks"])?, SINK))
 }
 
 /// Make `source` the default output, so new sounds go to Sonos.
