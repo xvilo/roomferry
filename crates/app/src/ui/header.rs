@@ -1,6 +1,6 @@
 //! The top of the pop-up: name, status, notices and updates.
 
-use gpui::{Context, FontWeight, Hsla, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 
 use super::{
     Popup,
@@ -8,32 +8,17 @@ use super::{
     widgets::{button, icon_button},
 };
 use crate::{
-    engine::{Command, Connection, Snapshot, Streaming, Update, Via},
+    engine::{Command, Snapshot, Tone, Update},
     update::Version,
 };
 
 impl Popup {
     pub(super) fn header(&self, state: &Snapshot, theme: &Theme) -> impl IntoElement {
-        let (color, status): (Hsla, SharedString) = match (&state.connection, state.streaming) {
-            (_, Streaming::Live) => (theme.live, "Streaming to Sonos".into()),
-            (_, Streaming::Connecting) => (theme.warning, "Waiting for Sonos to connect…".into()),
-            (Connection::Searching, _) => (theme.muted, "Looking for Sonos…".into()),
-            (Connection::Connected(via), _) => {
-                let rooms: usize = state.groups.iter().map(|g| g.members.len()).sum();
-                let suffix = if *via == Via::Cloud {
-                    " via your account"
-                } else {
-                    ""
-                };
-                let plural = if rooms == 1 { "" } else { "s" };
-                (
-                    theme.live,
-                    format!("Connected to {rooms} room{plural}{suffix}").into(),
-                )
-            }
-            (Connection::NoPlayers, _) => (theme.warning, "No Sonos found".into()),
-            (Connection::LoginRequired, _) => (theme.warning, "Sign-in required".into()),
-            (Connection::Failed(_), _) => (theme.warning, "Connection problem".into()),
+        let (tone, status) = state.status();
+        let color = match tone {
+            Tone::Good => theme.live,
+            Tone::Attention => theme.warning,
+            Tone::Quiet => theme.muted,
         };
         div()
             .px_4()

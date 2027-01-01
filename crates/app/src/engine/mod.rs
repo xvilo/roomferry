@@ -17,7 +17,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use roomferry_audio::{Server, VirtualDevice};
 use roomferry_sonos::{CloudBackend, LocalBackend, PendingLogin};
 
-pub use self::state::{Command, Connection, Login, Snapshot, Streaming, Update, Via};
+pub use self::state::{Command, Connection, Login, Snapshot, Streaming, Tone, Update, Via};
 use self::streaming::Live;
 use crate::{
     config::{self, Config, secrets},
