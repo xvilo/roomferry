@@ -2,7 +2,7 @@
 
 use roomferry_sonos::{CloudBackend, Error, PendingLogin, Tokens};
 
-use super::{Command, Login, Worker, text};
+use super::{Command, Handled, Login, Via, Worker, text};
 use crate::{
     config::{Config, secrets},
     login::CallbackListener,
@@ -60,6 +60,24 @@ impl Worker {
         secrets::store(&tokens);
         self.login = None;
         self.use_cloud(tokens);
+        self.update_login_state();
+        self.poll();
+        Ok(())
+    }
+
+    pub(super) fn cancel_sign_in(&mut self) -> Handled {
+        self.login = None;
+        self.update_login_state();
+        Ok(())
+    }
+
+    pub(super) fn sign_out(&mut self) -> Handled {
+        if self.via == Via::Cloud {
+            self.stop();
+        }
+        secrets::clear();
+        self.cloud = None;
+        self.via = Via::Local;
         self.update_login_state();
         self.poll();
         Ok(())

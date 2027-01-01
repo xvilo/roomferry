@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Command, Update, Worker, text};
+use super::{Command, Handled, Update, Worker, text};
 use crate::{
     config::Config,
     update::{self, Ready, Version},
@@ -30,7 +30,7 @@ impl Worker {
         {
             self.config.update_tried = version.clone();
             Config::update(|c| c.update_tried = version);
-            self.install_update(false);
+            let _ = self.install_update(false);
         }
     }
 
@@ -87,9 +87,9 @@ impl Worker {
         };
     }
 
-    pub(super) fn install_update(&mut self, show: bool) {
+    pub(super) fn install_update(&mut self, show: bool) -> Handled {
         let Some(ready) = self.update.clone() else {
-            return;
+            return Ok(());
         };
         self.state.update = Update::Installing;
         // The installer asks this app to quit, so this thread has to stay responsive.
@@ -99,5 +99,28 @@ impl Worker {
                 let _ = commands.send(Command::UpdateFailed(text(e)));
             }
         });
+        Ok(())
+    }
+
+    pub(super) fn toggle_auto_update(&mut self) -> Handled {
+        let on = !self.config.auto_update;
+        self.config.auto_update = on;
+        self.state.auto_update = on;
+        Config::update(|c| c.auto_update = on);
+        Ok(())
+    }
+
+    /// A check the user asked for, so the pop-up says what came of it.
+    pub(super) fn ask_for_update(&mut self) -> Handled {
+        if self.state.update != Update::Installing {
+            self.state.update = Update::Checking;
+        }
+        self.check_for_update();
+        Ok(())
+    }
+
+    pub(super) fn update_failed(&mut self, error: &str) -> Handled {
+        self.show_ready_update();
+        Err(format!("Update not installed: {error}"))
     }
 }

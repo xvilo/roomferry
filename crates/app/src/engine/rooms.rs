@@ -4,8 +4,11 @@ use std::time::{Duration, Instant};
 
 use roomferry_sonos::{Backend, Error, Group};
 
-use super::{Connection, Via, Worker, text};
+use super::{Connection, Handled, Via, Worker, text};
 use crate::config::{Config, secrets};
+
+/// How soon after a volume change to read back what the rooms made of it.
+const SETTLE: Duration = Duration::from_millis(400);
 
 impl Worker {
     pub(super) fn backend(&mut self) -> &mut dyn Backend {
@@ -185,5 +188,33 @@ impl Worker {
             }
         }
         self.poll();
+    }
+
+    pub(super) fn set_volume(&mut self, group: &str, volume: u8) -> Handled {
+        if let Some(g) = self.state.groups.iter_mut().find(|g| g.id == group) {
+            g.volume = Some(volume);
+        }
+        self.next_poll = self.next_poll.min(Instant::now() + SETTLE);
+        self.with_group(group, |b, g| b.set_volume(g, volume))
+    }
+
+    pub(super) fn set_player_volume(&mut self, player: &str, volume: u8) -> Handled {
+        let members = self.state.groups.iter_mut().flat_map(|g| &mut g.members);
+        let Some(found) = members.into_iter().find(|p| p.id == player) else {
+            return Err("That room is no longer available.".into());
+        };
+        found.volume = Some(volume);
+        let found = found.clone();
+        self.next_poll = self.next_poll.min(Instant::now() + SETTLE);
+        self.backend()
+            .set_player_volume(&found, volume)
+            .map_err(text)
+    }
+
+    pub(super) fn set_muted(&mut self, group: &str, muted: bool) -> Handled {
+        if let Some(g) = self.state.groups.iter_mut().find(|g| g.id == group) {
+            g.muted = muted;
+        }
+        self.with_group(group, |b, g| b.set_muted(g, muted))
     }
 }

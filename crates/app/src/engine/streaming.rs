@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use roomferry_audio::{Server, Stream, prefer};
+use roomferry_audio::{DriverInstall, Server, Stream, prefer};
 use roomferry_sonos::PlayState;
 
-use super::{Streaming, Worker, text};
+use super::{Command, Handled, Streaming, Worker, text};
 use crate::config::Config;
 
 const TITLE: &str = "RoomFerry";
@@ -168,5 +168,56 @@ impl Worker {
                 self.state.notice = Some(text(e));
             }
         }
+    }
+
+    pub(super) fn stop_and_poll(&mut self) -> Handled {
+        self.stop();
+        self.poll();
+        Ok(())
+    }
+
+    pub(super) fn route_system_audio(&mut self) -> Handled {
+        match &self.state.source {
+            Some(source) => roomferry_audio::route_system_audio(source).map_err(text),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn install_driver(&mut self) -> Handled {
+        // Waits for a password prompt, so keep it off this thread.
+        let commands = self.commands.clone();
+        std::thread::spawn(move || {
+            let result = roomferry_audio::install_driver().map_err(text);
+            let _ = commands.send(Command::DriverInstalled(result));
+        });
+        Ok(())
+    }
+
+    pub(super) fn driver_installed(&mut self, result: Result<DriverInstall, String>) -> Handled {
+        match result.map_err(|e| format!("Driver not installed: {e}"))? {
+            DriverInstall::Ready => {
+                // coreaudiod restarts to load the driver.
+                std::thread::sleep(Duration::from_secs(2));
+                self.refresh_sources();
+            }
+            DriverInstall::NeedsRestart => {
+                self.refresh_sources();
+                self.state.notice = Some("Restart Windows to finish installing VB-Cable.".into());
+            }
+            DriverInstall::NotAvailable => {
+                self.state.open_url = Some(roomferry_audio::setup_url().into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_mute_here(&mut self, mute: bool) -> Handled {
+        self.config.mute_here = mute;
+        self.state.mute_here = mute;
+        Config::update(|c| c.mute_here = mute);
+        if let Some(live) = &mut self.live {
+            live.stream.set_mute_here(mute);
+        }
+        Ok(())
     }
 }
