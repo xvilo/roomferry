@@ -86,10 +86,13 @@ jobs:
           if-no-files-found: error
 
   # Not signed by Apple yet, so macOS asks before it opens a downloaded copy.
+  # Signed and notarized on a tag, once the repository variable MAC_SIGNING is set to "apple".
   macos:
     runs-on: macos-latest
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     env:
       TARGETS: aarch64-apple-darwin x86_64-apple-darwin
+      SIGNED: ${{ github.ref_type == 'tag' && vars.MAC_SIGNING == 'apple' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -98,9 +101,38 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - run: cargo about generate --locked -m crates/app/Cargo.toml -c about.toml --target aarch64-apple-darwin --target x86_64-apple-darwin -o licenses.html about.hbs
+      - name: Load the Developer ID certificate
+        if: env.SIGNED == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$PASSWORD" "$keychain"
+          security unlock-keychain -p "$PASSWORD" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$PASSWORD" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12"
+          echo "SIGN_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
       - run: scripts/macos/bundle.sh
         env:
           LICENSES: licenses.html
+      - name: Notarize and staple
+        if: env.SIGNED == 'true'
+        env:
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+        run: |
+          printf '%s' "$API_KEY" > "$RUNNER_TEMP/key.p8"
+          ditto -c -k --keepParent dist/RoomFerry.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/key.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait
+          rm "$RUNNER_TEMP/key.p8"
+          # Fails when Apple turned the app down; `notarytool log <id>` says why.
+          xcrun stapler staple dist/RoomFerry.app
+          spctl --assess --type execute --verbose dist/RoomFerry.app
       - name: Pack
         run: |
           app=dist/RoomFerry.app

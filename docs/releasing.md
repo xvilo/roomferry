@@ -38,8 +38,57 @@ The result is in `dist/linux`.
 ## Build the macOS app locally
 
 `scripts/macos/bundle.sh` makes `dist/RoomFerry.app` on a Mac. It is not signed with an
-Apple Developer ID, so macOS blocks downloaded copies until the user allows them. Set
-`SIGN_IDENTITY` to sign it with one; the workflow doesn't do that or notarize the app yet.
+Apple Developer ID, so macOS blocks downloaded copies until the user allows them.
+
+To make a copy that opens without a warning, with a Developer ID Application certificate
+in your keychain:
+
+```sh
+xcrun notarytool store-credentials roomferry --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer id>
+SIGN_IDENTITY="Developer ID Application" scripts/macos/bundle.sh
+ditto -c -k --keepParent dist/RoomFerry.app dist/RoomFerry.zip
+xcrun notarytool submit dist/RoomFerry.zip --keychain-profile roomferry --wait
+xcrun stapler staple dist/RoomFerry.app
+spctl --assess --type execute --verbose dist/RoomFerry.app
+```
+
+If Apple turns the app down, `xcrun notarytool log <id> --keychain-profile roomferry` says why.
+
+## Turn on macOS signing
+
+Without signing, the Mac app in a release is one that macOS blocks until the user allows it.
+With `MAC_SIGNING` set, a tag makes the workflow sign the app and the driver inside it with
+a Developer ID, send the app to Apple's notary service and staple Apple's answer to it. It
+then opens without a warning, also offline. This needs a paid Apple Developer account.
+
+1. Create a **Developer ID Application** certificate. Only the account holder can. In
+   Keychain Access, choose **Certificate Assistant > Request a Certificate From a
+   Certificate Authority** and save the request to disk. Upload it at
+   [developer.apple.com](https://developer.apple.com/account/resources/certificates/add),
+   download the certificate and open it. An "Apple Development" certificate doesn't work
+   for this.
+2. In Keychain Access, under **login > My Certificates**, export that certificate as a
+   `.p12` file with a password. If it isn't listed there, the certificate landed in the
+   System keychain; drag it to **login**.
+3. In [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api), create
+   a team API key with the role **Developer** and download the `.p8` file. Apple lets you
+   download it once.
+4. Store them in the `release` environment of the GitHub repository:
+
+```sh
+base64 -i certificate.p12 | gh secret set MAC_CERTIFICATE --env release
+gh secret set MAC_CERTIFICATE_PASSWORD --env release
+gh secret set APPLE_API_KEY --env release < AuthKey_XXXXXXXXXX.p8
+gh variable set APPLE_API_KEY_ID --body XXXXXXXXXX
+gh variable set APPLE_API_ISSUER --body <issuer id, shown above the list of keys>
+gh variable set MAC_SIGNING --body apple
+```
+
+The workflow signs only when it runs on a tag. Run by hand from a branch, it builds the
+unsigned app.
+
+The certificate is valid for five years. Apps signed with it keep working after that, but
+new releases need a new certificate in `MAC_CERTIFICATE`.
 
 ## Build the Windows installer locally
 

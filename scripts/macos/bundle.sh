@@ -34,7 +34,10 @@ cp crates/app/icons/roomferry.icns "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 # Made by `cargo about`.
 if [ -n "${LICENSES:-}" ]; then cp "$LICENSES" "$app/Contents/Resources/THIRD-PARTY-LICENSES.html"; fi
-# "-" signs for this Mac only. Set a Developer ID to distribute the app.
-codesign --force --sign "${SIGN_IDENTITY:--}" "$driver"
-codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
+# "-" signs for this Mac only. SIGN_IDENTITY="Developer ID Application" signs for everyone,
+# with the hardened runtime and timestamp that Apple's notary service asks for.
+set -- --force --sign "${SIGN_IDENTITY:--}"
+[ -z "${SIGN_IDENTITY:-}" ] || set -- "$@" --options runtime --timestamp
+codesign "$@" "$driver"
+codesign "$@" --entitlements scripts/macos/roomferry.entitlements "$app"
 echo "Built $app"
