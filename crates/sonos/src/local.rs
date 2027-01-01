@@ -84,6 +84,23 @@ impl LocalBackend {
         )
     }
 
+    fn player_volume(
+        &self,
+        player: &str,
+        action: &str,
+        args: &[(&str, &str)],
+    ) -> Result<soap::Reply> {
+        let mut all = vec![("InstanceID", "0"), ("Channel", "Master")];
+        all.extend_from_slice(args);
+        call(
+            &self.agent,
+            self.host(player)?,
+            Service::RenderingControl,
+            action,
+            &all,
+        )
+    }
+
     fn topology(&self, found: &Found) -> Result<Vec<Group>> {
         let reply = call(
             &self.agent,
@@ -202,6 +219,12 @@ impl Backend for LocalBackend {
         Ok(())
     }
 
+    fn set_player_volume(&mut self, player: &Player, volume: u8) -> Result<()> {
+        let volume = volume.min(100).to_string();
+        self.player_volume(&player.id, "SetVolume", &[("DesiredVolume", &volume)])?;
+        Ok(())
+    }
+
     fn set_muted(&mut self, group: &Group, muted: bool) -> Result<()> {
         let muted = if muted { "1" } else { "0" };
         self.volume(
@@ -276,6 +299,14 @@ impl LocalBackend {
                     *ip = ip.split(':').next().unwrap_or_default().to_owned();
                 }
             }
+            if group.members.len() > 1 {
+                for player in &mut group.members {
+                    player.volume = self
+                        .player_volume(&player.id, "GetVolume", &[])
+                        .ok()
+                        .and_then(|r| r.get("CurrentVolume")?.parse().ok());
+                }
+            }
             let id = group.coordinator.clone();
             group.volume = self
                 .volume(&id, "GetGroupVolume", &[])
@@ -336,6 +367,7 @@ fn parse_topology(xml: &str, household: &str) -> Result<Vec<Group>> {
                     .and_then(|l| l.split('/').next())
                     .map(Into::into),
                 household: household.into(),
+                volume: None,
             });
         }
         if !group.members.is_empty() {
@@ -460,5 +492,25 @@ mod household_tests {
         sonos.set_muted(&groups[0], true).unwrap();
         let groups = sonos.groups().unwrap();
         assert_eq!((groups[0].volume, groups[0].muted), (Some(63), true));
+    }
+
+    #[test]
+    fn rooms_in_a_group_have_their_own_volume() {
+        let house = MockHousehold::start(&["A", "B"]).unwrap();
+        let mut sonos = LocalBackend::new(house.hosts());
+        let groups = sonos.groups().unwrap();
+        assert_eq!(player(&groups, "B").volume, None);
+        sonos
+            .join(
+                &player(&groups, "B"),
+                group_of(&groups, "B"),
+                group_of(&groups, "A"),
+            )
+            .unwrap();
+        let groups = sonos.groups().unwrap();
+        sonos.set_player_volume(&player(&groups, "B"), 41).unwrap();
+        let groups = sonos.groups().unwrap();
+        assert_eq!(player(&groups, "B").volume, Some(41));
+        assert_ne!(player(&groups, "A").volume, Some(41));
     }
 }

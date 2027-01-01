@@ -5,6 +5,7 @@ pub enum Service {
     ZoneGroupTopology,
     AvTransport,
     GroupRenderingControl,
+    RenderingControl,
 }
 
 impl Service {
@@ -13,6 +14,7 @@ impl Service {
             Service::ZoneGroupTopology => "/ZoneGroupTopology/Control",
             Service::AvTransport => "/MediaRenderer/AVTransport/Control",
             Service::GroupRenderingControl => "/MediaRenderer/GroupRenderingControl/Control",
+            Service::RenderingControl => "/MediaRenderer/RenderingControl/Control",
         }
     }
 
@@ -23,6 +25,7 @@ impl Service {
             Service::GroupRenderingControl => {
                 "urn:schemas-upnp-org:service:GroupRenderingControl:1"
             }
+            Service::RenderingControl => "urn:schemas-upnp-org:service:RenderingControl:1",
         }
     }
 }

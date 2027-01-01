@@ -231,6 +231,11 @@ impl MockHousehold {
                 String::new()
             }
             "SnapshotGroupVolume" => String::new(),
+            "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", speakers[me].volume),
+            "SetVolume" => {
+                speakers[me].volume = arg("DesiredVolume").parse().ok()?;
+                String::new()
+            }
             _ => return None,
         })
     }

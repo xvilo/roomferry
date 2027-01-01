@@ -440,6 +440,14 @@ impl Popup {
         card
     }
 
+    /// The volume to show: where the slider named `key` is held, or else `volume`.
+    fn held(&self, key: &str, volume: u8) -> u8 {
+        match &self.dragging {
+            Some((id, dragged)) if id == key => *dragged,
+            _ => volume,
+        }
+    }
+
     fn volume_row(
         &self,
         group: &Group,
@@ -447,27 +455,13 @@ impl Popup {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let volume = match &self.dragging {
-            Some((id, dragged)) if *id == group.id => *dragged,
-            _ => volume,
-        };
+        let volume = self.held(&group.id, volume);
         let fill = if group.muted {
             theme.muted
         } else {
             theme.accent
         };
-        let track: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-        let (measure, down_track) = (track.clone(), track.clone());
-        let (id, down_id, mute_id, muted) = (
-            group.id.clone(),
-            group.id.clone(),
-            group.id.clone(),
-            group.muted,
-        );
-        let volume_at = |x: Pixels, track: Bounds<Pixels>| {
-            let fraction = (x - track.left()) / track.size.width.max(px(1.));
-            (fraction.clamp(0., 1.) * 100.).round() as u8
-        };
+        let (id, mute_id, muted) = (group.id.clone(), group.id.clone(), group.muted);
         div()
             .flex()
             .items_center()
@@ -486,99 +480,115 @@ impl Popup {
                     });
                 })),
             )
+            .child(self.slider(
+                &group.id,
+                volume,
+                fill,
+                theme,
+                move |volume| Command::Volume {
+                    group: id.clone(),
+                    volume,
+                },
+                cx,
+            ))
+            .child(level(volume, theme))
+    }
+
+    /// A slider from 0 to 100 that sends `command` as it moves. `key` names it while
+    /// it is held.
+    fn slider(
+        &self,
+        key: &str,
+        volume: u8,
+        fill: Hsla,
+        theme: &Theme,
+        command: impl Fn(u8) -> Command + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let track: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+        let (measure, down_track) = (track.clone(), track.clone());
+        let (id, down_id, on_down) = (key.to_owned(), key.to_owned(), command.clone());
+        let volume_at = |x: Pixels, track: Bounds<Pixels>| {
+            let fraction = (x - track.left()) / track.size.width.max(px(1.));
+            (fraction.clamp(0., 1.) * 100.).round() as u8
+        };
+        div()
+            .id(SharedString::from(format!("slider-{key}")))
+            .relative()
+            .flex_1()
+            .h(px(22.))
+            .flex()
+            .items_center()
+            // Clicking the slider must not also act on what it sits in.
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let volume = volume_at(event.position.x, down_track.get());
+                    this.dragging = Some((down_id.clone(), volume));
+                    this.send(on_down(volume));
+                    cx.notify();
+                }),
+            )
             .child(
-                div()
-                    .id(SharedString::from(format!("slider-{}", group.id)))
-                    .relative()
-                    .flex_1()
-                    .h(px(22.))
-                    .flex()
-                    .items_center()
-                    // Clicking the slider must not also select the card.
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            let volume = volume_at(event.position.x, down_track.get());
-                            this.dragging = Some((down_id.clone(), volume));
-                            this.send(Command::Volume {
-                                group: down_id.clone(),
-                                volume,
-                            });
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        canvas(move |bounds, _, _| measure.set(bounds), {
-                            // Window-level, so a drag continues outside the slider.
-                            let this = cx.entity().downgrade();
-                            move |_, _, window, _| {
-                                // The capture phase, because click handlers stop
-                                // the event before it bubbles up.
-                                let released = this.clone();
-                                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                                    if phase == DispatchPhase::Capture {
-                                        let _ = released.update(cx, |this, cx| {
-                                            this.stop_dragging(cx);
-                                        });
-                                    }
-                                });
-                                window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
-                                    let _ = this.update(cx, |this, cx| {
-                                        // Released outside the window.
-                                        if event.pressed_button != Some(MouseButton::Left) {
-                                            this.stop_dragging(cx);
-                                        }
-                                        let Some((dragged, current)) = &mut this.dragging else {
-                                            return;
-                                        };
-                                        let volume = volume_at(event.position.x, track.get());
-                                        if *dragged == id && *current != volume {
-                                            *current = volume;
-                                            this.engine.send(Command::Volume {
-                                                group: id.clone(),
-                                                volume,
-                                            });
-                                            cx.notify();
-                                        }
-                                    });
+                canvas(move |bounds, _, _| measure.set(bounds), {
+                    // Window-level, so a drag continues outside the slider.
+                    let this = cx.entity().downgrade();
+                    move |_, _, window, _| {
+                        // The capture phase, because click handlers stop
+                        // the event before it bubbles up.
+                        let released = this.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = released.update(cx, |this, cx| {
+                                    this.stop_dragging(cx);
                                 });
                             }
-                        })
-                        .absolute()
-                        .size_full(),
-                    )
+                        });
+                        window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                // Released outside the window.
+                                if event.pressed_button != Some(MouseButton::Left) {
+                                    this.stop_dragging(cx);
+                                }
+                                let Some((dragged, current)) = &mut this.dragging else {
+                                    return;
+                                };
+                                let volume = volume_at(event.position.x, track.get());
+                                if *dragged == id && *current != volume {
+                                    *current = volume;
+                                    this.engine.send(command(volume));
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    }
+                })
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(theme.border)
                     .child(
                         div()
-                            .w_full()
-                            .h(px(4.))
-                            .rounded_full()
-                            .bg(theme.border)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(volume as f32 / 100.))
-                                    .rounded_full()
-                                    .bg(fill),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(relative(volume as f32 / 100.))
-                            .ml(px(-6.))
-                            .size(px(12.))
+                            .h_full()
+                            .w(relative(volume as f32 / 100.))
                             .rounded_full()
                             .bg(fill),
                     ),
             )
             .child(
                 div()
-                    .w(px(26.))
-                    .text_xs()
-                    .text_right()
-                    .text_color(theme.muted)
-                    .child(volume.to_string()),
+                    .absolute()
+                    .left(relative(volume as f32 / 100.))
+                    .ml(px(-6.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .bg(fill),
             )
     }
 
@@ -605,6 +615,8 @@ impl Popup {
             .children(rooms.into_iter().map(|(player, member)| {
                 // A group can't be empty, so its last room has nothing to toggle.
                 let locked = member && group.members.len() == 1;
+                // Rooms that play together can each be louder or softer than the rest.
+                let volume = player.volume.filter(|_| member && !locked);
                 let (id, group_id) = (player.id.clone(), group.id.clone());
                 div()
                     .id(SharedString::from(format!("room-{}", player.id)))
@@ -637,11 +649,33 @@ impl Popup {
                     .child(checkbox(member, theme))
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .truncate()
+                            .when(volume.is_none(), |d| d.flex_1())
+                            .when(volume.is_some(), |d| d.w(px(104.)))
                             .child(player.name.clone()),
                     )
+                    .when_some(volume, |row, volume| {
+                        let volume = self.held(&player.id, volume);
+                        let fill = if group.muted {
+                            theme.muted
+                        } else {
+                            theme.accent
+                        };
+                        let target = player.id.clone();
+                        row.child(self.slider(
+                            &player.id,
+                            volume,
+                            fill,
+                            theme,
+                            move |volume| Command::PlayerVolume {
+                                player: target.clone(),
+                                volume,
+                            },
+                            cx,
+                        ))
+                        .child(level(volume, theme))
+                    })
             }))
     }
 
@@ -1037,6 +1071,16 @@ impl Render for Popup {
             )
             .child(self.footer(&state, &theme, cx))
     }
+}
+
+/// The number next to a volume slider.
+fn level(volume: u8, theme: &Theme) -> impl IntoElement {
+    div()
+        .w(px(26.))
+        .text_xs()
+        .text_right()
+        .text_color(theme.muted)
+        .child(volume.to_string())
 }
 
 fn icon(name: &str, color: Hsla) -> impl IntoElement {

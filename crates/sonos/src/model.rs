@@ -8,6 +8,8 @@ pub struct Player {
     pub ip: Option<String>,
     /// Players can only be grouped within one household.
     pub household: String,
+    /// The room's own volume. Only read for rooms that share a group.
+    pub volume: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,7 +62,10 @@ pub trait Backend: Send {
     fn join(&mut self, player: &Player, from: &Group, group: &Group) -> Result<()>;
     /// Split `player` out of `group`. Audio continues on the remaining rooms.
     fn leave(&mut self, player: &Player, group: &Group) -> Result<()>;
+    /// Move all rooms of `group` together, keeping the balance between them.
     fn set_volume(&mut self, group: &Group, volume: u8) -> Result<()>;
+    /// Set one room, which changes its balance with the rest of its group.
+    fn set_player_volume(&mut self, player: &Player, volume: u8) -> Result<()>;
     fn set_muted(&mut self, group: &Group, muted: bool) -> Result<()>;
     fn play_stream(&mut self, group: &Group, url: &str, title: &str) -> Result<()>;
     /// Stop our stream and, where possible, put back the source it replaced.

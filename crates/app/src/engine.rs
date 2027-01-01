@@ -23,6 +23,8 @@ const TITLE: &str = "RoomFerry";
 const GRACE: Duration = Duration::from_secs(8);
 /// How long the app must be unused before it updates by itself.
 const IDLE: Duration = Duration::from_secs(60);
+/// How soon after a volume change to read back what the rooms made of it.
+const SETTLE: Duration = Duration::from_millis(400);
 
 #[derive(Debug)]
 pub enum Command {
@@ -41,6 +43,11 @@ pub enum Command {
     },
     Volume {
         group: String,
+        volume: u8,
+    },
+    /// One room of a group.
+    PlayerVolume {
+        player: String,
         volume: u8,
     },
     Mute {
@@ -324,7 +331,22 @@ impl Worker {
                 if let Some(g) = self.state.groups.iter_mut().find(|g| g.id == group) {
                     g.volume = Some(volume);
                 }
+                self.next_poll = self.next_poll.min(Instant::now() + SETTLE);
                 self.with_group(&group, |b, g| b.set_volume(g, volume))
+            }
+            Command::PlayerVolume { player, volume } => {
+                let members = self.state.groups.iter_mut().flat_map(|g| &mut g.members);
+                match members.into_iter().find(|p| p.id == player) {
+                    Some(found) => {
+                        found.volume = Some(volume);
+                        let found = found.clone();
+                        self.next_poll = self.next_poll.min(Instant::now() + SETTLE);
+                        self.backend()
+                            .set_player_volume(&found, volume)
+                            .map_err(text)
+                    }
+                    None => Err("That room is no longer available.".into()),
+                }
             }
             Command::Mute { group, muted } => {
                 if let Some(g) = self.state.groups.iter_mut().find(|g| g.id == group) {
@@ -920,14 +942,17 @@ fn text(e: impl std::fmt::Display) -> String {
     s
 }
 
-/// Dragging a slider sends many volumes; only the last one per group matters.
+/// Dragging a slider sends many volumes; only the last one per slider matters.
 fn coalesce(commands: Vec<Command>) -> Vec<Command> {
+    let slider = |command: &Command| match command {
+        Command::Volume { group, .. } => Some((false, group.clone())),
+        Command::PlayerVolume { player, .. } => Some((true, player.clone())),
+        _ => None,
+    };
     let mut out: Vec<Command> = Vec::with_capacity(commands.len());
     for command in commands {
-        if let (Some(Command::Volume { group: a, .. }), Command::Volume { group: b, .. }) =
-            (out.last(), &command)
-            && a == b
-        {
+        let held = slider(&command);
+        if held.is_some() && out.last().and_then(slider) == held {
             out.pop();
         }
         out.push(command);

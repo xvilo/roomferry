@@ -268,6 +268,7 @@ fn parse_groups(reply: &Value, household: &str) -> Vec<Group> {
                 .and_then(|u| u.strip_prefix("wss://")?.split([':', '/']).next())
                 .map(Into::into),
             household: household.into(),
+            volume: None,
         })
         .collect();
     reply["groups"]
@@ -323,6 +324,15 @@ impl Backend for CloudBackend {
                 group.volume = volume["volume"].as_u64().map(|v| v.min(100) as u8);
                 group.muted = volume["muted"].as_bool().unwrap_or(false);
             }
+            if group.members.len() > 1 {
+                for player in &mut group.members {
+                    let path = format!("/players/{}/playerVolume", encode(&player.id));
+                    player.volume = self
+                        .api(&path, None)
+                        .ok()
+                        .and_then(|v| Some(v["volume"].as_u64()?.min(100) as u8));
+                }
+            }
         }
         groups.sort_by_key(|g| g.name().to_lowercase());
         Ok(groups)
@@ -338,6 +348,12 @@ impl Backend for CloudBackend {
 
     fn set_volume(&mut self, group: &Group, volume: u8) -> Result<()> {
         let path = format!("/groups/{}/groupVolume", encode(&group.id));
+        self.api(&path, Some(json!({ "volume": volume.min(100) })))?;
+        Ok(())
+    }
+
+    fn set_player_volume(&mut self, player: &Player, volume: u8) -> Result<()> {
+        let path = format!("/players/{}/playerVolume", encode(&player.id));
         self.api(&path, Some(json!({ "volume": volume.min(100) })))?;
         Ok(())
     }
