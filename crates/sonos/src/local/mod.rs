@@ -449,4 +449,30 @@ mod household_tests {
         assert_eq!(player(&groups, "B").volume, Some(41));
         assert_ne!(player(&groups, "A").volume, Some(41));
     }
+
+    #[test]
+    fn the_group_volume_moves_every_room_and_keeps_the_balance() {
+        let house = MockHousehold::start(&["A", "B"]).unwrap();
+        let mut sonos = LocalBackend::new(house.hosts());
+        let groups = sonos.groups().unwrap();
+        sonos
+            .join(
+                &player(&groups, "B"),
+                group_of(&groups, "B"),
+                group_of(&groups, "A"),
+            )
+            .unwrap();
+        let groups = sonos.groups().unwrap();
+        sonos.set_player_volume(&player(&groups, "A"), 20).unwrap();
+        sonos.set_player_volume(&player(&groups, "B"), 40).unwrap();
+        let groups = sonos.groups().unwrap();
+        assert_eq!(group_of(&groups, "A").volume, Some(30));
+
+        sonos.set_volume(group_of(&groups, "A"), 50).unwrap();
+
+        let groups = sonos.groups().unwrap();
+        assert_eq!(group_of(&groups, "A").volume, Some(50));
+        assert_eq!(player(&groups, "A").volume, Some(40));
+        assert_eq!(player(&groups, "B").volume, Some(60));
+    }
 }

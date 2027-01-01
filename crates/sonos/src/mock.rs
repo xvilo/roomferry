@@ -24,6 +24,15 @@ struct Speaker {
     muted: bool,
 }
 
+/// Sonos reports the average of the rooms as the volume of their group.
+fn group_volume(speakers: &[Speaker], coordinator: &str) -> i32 {
+    let members = speakers.iter().filter(|s| s.coordinator == coordinator);
+    let (sum, count) = members.fold((0, 0), |(sum, count), s| {
+        (sum + i32::from(s.volume), count + 1)
+    });
+    sum / count.max(1)
+}
+
 #[derive(Clone)]
 pub struct MockHousehold {
     speakers: Arc<Mutex<Vec<Speaker>>>,
@@ -220,10 +229,19 @@ impl MockHousehold {
                     "STOPPED"
                 }
             ),
-            "GetGroupVolume" => format!("<CurrentVolume>{}</CurrentVolume>", speakers[me].volume),
+            "GetGroupVolume" => {
+                format!(
+                    "<CurrentVolume>{}</CurrentVolume>",
+                    group_volume(&speakers, id)
+                )
+            }
             "GetGroupMute" => format!("<CurrentMute>{}</CurrentMute>", speakers[me].muted as u8),
             "SetGroupVolume" => {
-                speakers[me].volume = arg("DesiredVolume").parse().ok()?;
+                let wanted: i32 = arg("DesiredVolume").parse().ok()?;
+                let change = wanted - group_volume(&speakers, id);
+                for s in speakers.iter_mut().filter(|s| s.coordinator == id) {
+                    s.volume = (i32::from(s.volume) + change).clamp(0, 100) as u8;
+                }
                 String::new()
             }
             "SetGroupMute" => {
