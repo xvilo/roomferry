@@ -57,6 +57,8 @@ impl Group {
 
 /// Everything the app needs from a Sonos system. Calls block.
 pub trait Backend: Send {
+    /// Every group with its rooms, read fresh. Rooms that share a group come with
+    /// their own volume.
     fn groups(&mut self) -> Result<Vec<Group>>;
     /// Move `player` into `group`. `from` is the group it is in now.
     fn join(&mut self, player: &Player, from: &Group, group: &Group) -> Result<()>;
@@ -66,7 +68,10 @@ pub trait Backend: Send {
     fn set_volume(&mut self, group: &Group, volume: u8) -> Result<()>;
     /// Set one room, which changes its balance with the rest of its group.
     fn set_player_volume(&mut self, player: &Player, volume: u8) -> Result<()>;
+    /// Mute or unmute all rooms of `group`.
     fn set_muted(&mut self, group: &Group, muted: bool) -> Result<()>;
+    /// Make `group` play the WAV stream at `url`, which its players fetch themselves.
+    /// `title` is what the Sonos app shows.
     fn play_stream(&mut self, group: &Group, url: &str, title: &str) -> Result<()>;
     /// Stop our stream and, where possible, put back the source it replaced.
     fn stop_stream(&mut self, group: &Group, url: &str) -> Result<()>;
