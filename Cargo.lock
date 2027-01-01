@@ -4940,7 +4940,7 @@ dependencies = [
 
 [[package]]
 name = "roomferry"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4966,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "roomferry-audio"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "cpal",
@@ -4979,11 +4979,11 @@ dependencies = [
 
 [[package]]
 name = "roomferry-driver"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "roomferry-sonos"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "env_logger",
