@@ -35,6 +35,7 @@ winresource = "0.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
 keyring = { version = "3", features = ["apple-native"] }
+objc2 = "0.6"
 tray-icon = { version = "0.29", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]

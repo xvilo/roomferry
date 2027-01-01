@@ -55,10 +55,12 @@ impl Theme {
     }
 }
 
-/// Opens next to the tray: the corner where the taskbar or menu bar is.
+/// Opens next to the tray: under the icon at `anchor`, or else in the corner where the
+/// taskbar or menu bar is.
 pub async fn open_popup(
     engine: Engine,
     state: Entity<Snapshot>,
+    anchor: Option<Pixels>,
     cx: &mut AsyncApp,
     on_close: impl Fn() + 'static,
 ) -> anyhow::Result<AnyWindowHandle> {
@@ -67,7 +69,7 @@ pub async fn open_popup(
     for kind in window_kinds() {
         let (engine, state, on_close) = (engine.clone(), state.clone(), on_close.clone());
         let task = cx.update(|cx| {
-            let options = window_options(kind, cx);
+            let options = window_options(kind, anchor, cx);
             cx.open_window(options, move |window, cx| {
                 cx.new(|cx| Popup::new(engine, state, on_close, window, cx))
             })
@@ -150,17 +152,27 @@ fn window_kinds() -> Vec<WindowKind> {
     vec![WindowKind::PopUp]
 }
 
-fn window_options(kind: WindowKind, cx: &App) -> WindowOptions {
+/// Left edge of a pop-up of `width` centred on `center`, kept inside `free`.
+fn centered(center: Pixels, width: Pixels, free: Bounds<Pixels>) -> Pixels {
+    (center - width / 2.)
+        .min(free.right() - width - MARGIN)
+        .max(free.left() + MARGIN)
+}
+
+fn window_options(kind: WindowKind, anchor: Option<Pixels>, cx: &App) -> WindowOptions {
     let display = cx.primary_display();
     let bounds = display.as_ref().map(|display| {
         let (full, free) = (display.bounds(), display.visible_bounds());
         let size = size(WIDTH, HEIGHT.min(free.size.height - MARGIN * 2.));
         let bar_on_top = free.top() > full.top();
         let bar_on_left = free.left() > full.left();
-        let x = if bar_on_left {
-            free.left() + MARGIN
-        } else {
-            free.right() - size.width - MARGIN
+        // shortcut: an icon on another display's menu bar gets the corner of the primary
+        // one; follow it there once GPUI tells where its displays are.
+        let anchor = anchor.filter(|x| (full.left()..full.right()).contains(x));
+        let x = match anchor {
+            Some(center) => centered(center, size.width, free),
+            None if bar_on_left => free.left() + MARGIN,
+            None => free.right() - size.width - MARGIN,
         };
         let y = if bar_on_top || cfg!(target_os = "macos") {
             free.top() + MARGIN
@@ -1089,4 +1101,20 @@ fn checkbox(checked: bool, theme: &Theme) -> impl IntoElement {
         .when(checked, |d| {
             d.bg(theme.accent).child(icon("check", theme.on_accent))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_stays_on_screen_under_the_icon() {
+        let free = Bounds {
+            origin: point(px(0.), px(25.)),
+            size: size(px(1512.), px(900.)),
+        };
+        assert_eq!(centered(px(700.), WIDTH, free), px(526.));
+        assert_eq!(centered(px(40.), WIDTH, free), MARGIN);
+        assert_eq!(centered(px(1500.), WIDTH, free), px(1512.) - WIDTH - MARGIN);
+    }
 }

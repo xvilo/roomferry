@@ -24,6 +24,8 @@ struct Shell {
     engine: Engine,
     popup: Option<AnyWindowHandle>,
     closed_at: Option<Instant>,
+    /// Where the tray icon is, for placing the pop-up.
+    anchor: Box<dyn Fn() -> Option<gpui::Pixels>>,
 }
 
 fn main() {
@@ -64,6 +66,10 @@ fn main() {
                 engine: engine.clone(),
                 popup: None,
                 closed_at: None,
+                anchor: match &tray {
+                    Some(tray) => Box::new(tray.anchor()),
+                    None => Box::new(|| None),
+                },
             }));
 
             // Engine to UI.
@@ -154,7 +160,8 @@ async fn toggle(
     let engine = shell.borrow().engine.clone();
     engine.send(engine::Command::Refresh);
     let on_close = shell.clone();
-    let opened = ui::open_popup(engine, state.clone(), cx, move || {
+    let anchor = (shell.borrow().anchor)();
+    let opened = ui::open_popup(engine, state.clone(), anchor, cx, move || {
         let mut shell = on_close.borrow_mut();
         shell.popup = None;
         shell.closed_at = Some(Instant::now());

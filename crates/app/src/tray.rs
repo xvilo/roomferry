@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use gpui::App;
+#[cfg(target_os = "macos")]
+use gpui::px;
+use gpui::{App, Pixels};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -78,6 +80,27 @@ impl Tray {
             auto_update,
             shown: None,
         })
+    }
+
+    /// Asks where the middle of the icon is, from the left of the primary display.
+    /// `None` where the pop-up has a fixed corner instead.
+    pub fn anchor(&self) -> impl Fn() -> Option<Pixels> + 'static {
+        #[cfg(target_os = "macos")]
+        let icon = self.icon.clone();
+        move || {
+            #[cfg(target_os = "macos")]
+            {
+                let main_thread = objc2::MainThreadMarker::new()?;
+                let frame = icon
+                    .ns_status_item()?
+                    .button(main_thread)?
+                    .window()?
+                    .frame();
+                Some(px((frame.origin.x + frame.size.width / 2.) as f32))
+            }
+            #[cfg(not(target_os = "macos"))]
+            None
+        }
     }
 
     pub fn update(&mut self, state: &Snapshot) {
