@@ -9,10 +9,12 @@
    checksums.
 4. Download the files from the draft, try them, and publish the draft.
 
-Publishing is what sends the update to everyone on Windows: installed copies pick it up within a day
+Publishing is what sends the update to everyone: installed copies pick it up within a day
 or so. They ignore drafts, pre-releases and tags without a release, and only look at the
-release GitHub marks as **latest**. Keep the installer's name, `RoomFerry-<version>-setup.exe`,
-because the app reads the version from it.
+release GitHub marks as **latest**. Keep the names of the files, `RoomFerry-<version>-setup.exe`,
+`-macos.zip` and `-linux-x86_64.tar.gz`, because the app reads the version from them. The
+Mac app only installs an update signed by the same Apple developer team, and the Linux
+program only updates itself when `LICENSE-libxkbcommon.txt` is next to it, as in the package.
 
 A release can't be recalled from computers that already installed it. To undo one, publish a
 higher version. Anyone who can publish releases here can run code on users' computers, so

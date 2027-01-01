@@ -51,6 +51,7 @@ name=RoomFerry-$version-linux-x86_64
 mkdir -p "$work/$name" dist/linux
 cp "$program" "$work/$name/"
 cp LICENSE "$work/$name/LICENSE.txt"
+# The program also takes this file as the sign that it came from a release and may update itself.
 cp "$work/$xkb/LICENSE" "$work/$name/LICENSE-libxkbcommon.txt"
 cp /usr/share/doc/libxcb-xkb-dev/copyright "$work/$name/LICENSE-libxcb.txt"
 # Made by `cargo about`.
