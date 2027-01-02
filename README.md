@@ -114,6 +114,7 @@ with that variable set. `MOCK_LOCKED=1` makes it demand a sign-in, and
 `ROOMFERRY_KEEP_OPEN=1` keeps the pop-up open. `ROOMFERRY_UPDATE_URL` makes an installed
 copy look for updates at another address, which answers like GitHub's `releases/latest`.
 `ROOMFERRY_SONOS_SERVICE` does the same for the [Sonos sign-in](docs/sonos-login.md).
+`ROOMFERRY_NO_KEYCHAIN=1` keeps a test copy away from your stored Sonos login.
 
 ```
 cargo test --workspace                 # no hardware needed
