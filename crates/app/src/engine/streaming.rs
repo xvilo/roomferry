@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use roomferry_audio::{DriverInstall, Server, Stream, prefer};
+use roomferry_audio::{DriverInstall, Kind, Server, Stream, prefer};
 use roomferry_sonos::PlayState;
 
 use super::{Command, Handled, Streaming, Worker, text};
@@ -10,6 +10,10 @@ use super::{Command, Handled, Streaming, Worker, text};
 const TITLE: &str = "RoomFerry";
 /// How long players get to open the stream before we call it a problem.
 const GRACE: Duration = Duration::from_secs(8);
+/// How long the sound may be missing from the start before we explain what could block it.
+const SILENT: Duration = Duration::from_secs(10);
+
+const NO_SOUND: &str = "No sound from this Mac yet. If something is playing, allow RoomFerry under System Settings > Privacy & Security > Screen & System Audio Recording, then start again.";
 
 pub(super) struct Live {
     pub(super) stream: Stream,
@@ -19,6 +23,8 @@ pub(super) struct Live {
     pub(super) since: Instant,
     /// Consecutive polls in which the group had another source loaded.
     pub(super) replaced: u8,
+    /// Whether to look out for a capture that never delivers any sound.
+    expect_sound: bool,
     listeners: Listeners,
 }
 
@@ -127,6 +133,8 @@ impl Worker {
             url,
             since: Instant::now(),
             replaced: 0,
+            // macOS gives silence, not an error, to an app that may not record sound.
+            expect_sound: cfg!(target_os = "macos") && source.kind == Kind::System,
             listeners: Listeners::new(Instant::now()),
         });
         self.next_poll = Instant::now() + Duration::from_secs(1);
@@ -182,8 +190,15 @@ impl Worker {
         let (Some(live), Some(server)) = (&mut self.live, &self.server) else {
             return;
         };
+        let level = live.stream.take_level();
+        if level > 0.0 {
+            live.expect_sound = false;
+        } else if live.expect_sound && live.since.elapsed() > SILENT {
+            live.expect_sound = false;
+            self.state.notice = Some(NO_SOUND.into());
+        }
         // Quantised so that tiny changes don't redraw the window.
-        self.state.level = (live.stream.take_level().sqrt() * 50.0).round() / 50.0;
+        self.state.level = (level.sqrt() * 50.0).round() / 50.0;
         if !capturing {
             self.stop();
             self.refresh_sources();

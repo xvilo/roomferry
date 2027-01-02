@@ -34,7 +34,7 @@ pub struct Stream {
 }
 
 impl Stream {
-    /// `mute_here` silences this computer meanwhile, where [`crate::CAN_MUTE`].
+    /// `mute_here` silences this computer meanwhile, where [`crate::can_mute`].
     pub fn start(source: &Source, server: &Server, mute_here: bool) -> anyhow::Result<Self> {
         let (packets, rx) = unbounded();
         let mut stream = Self::run(server, source.clone(), packets, rx);
@@ -73,9 +73,15 @@ impl Stream {
         if device.kind == Kind::System {
             device.id = platform::default_output().context("this computer has no audio output")?;
         }
+        #[cfg(windows)]
         let changed = self.device.as_ref() != Some(&device.id);
-        self.capture = Some(platform::capture(&device, self.packets.clone())?);
+        self.capture = Some(platform::capture(
+            &device,
+            self.mute_here,
+            self.packets.clone(),
+        )?);
         self.device = Some(device.id);
+        #[cfg(windows)]
         if changed {
             self.apply_mute();
         }
@@ -96,13 +102,29 @@ impl Stream {
         }
     }
 
-    #[cfg(not(windows))]
-    fn apply_mute(&mut self) {}
+    /// The capture itself mutes on macOS, so changing that takes a new one.
+    #[cfg(target_os = "macos")]
+    fn change_mute(&mut self) {
+        if self.source.kind == Kind::System
+            && let Err(e) = self.attach()
+        {
+            // `keep_alive` tries again.
+            log::warn!("could not change the capture: {e:#}");
+        }
+    }
+
+    #[cfg(windows)]
+    fn change_mute(&mut self) {
+        self.apply_mute();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn change_mute(&mut self) {}
 
     pub fn set_mute_here(&mut self, mute: bool) {
         if self.mute_here != mute {
             self.mute_here = mute;
-            self.apply_mute();
+            self.change_mute();
         }
     }
 

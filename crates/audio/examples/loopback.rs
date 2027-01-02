@@ -1,6 +1,7 @@
 //! Plays a quiet tone into the virtual device and checks that it comes out of the
 //! HTTP stream. Nothing is audible unless something else listens to that device.
-//! Pass `--list` to only list devices.
+//! Pass `--list` to only list devices, or `--system` to play the tone on the current output
+//! and capture what the computer plays. On macOS, that output should then stay silent.
 
 #[cfg(any(windows, target_os = "macos"))]
 fn main() -> anyhow::Result<()> {
@@ -29,13 +30,23 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--list") {
         return Ok(());
     }
-    let source = prefer(&all, None).ok_or_else(|| anyhow::anyhow!("no virtual device"))?;
+    let system = std::env::args().any(|a| a == "--system");
+    let source = if system {
+        all.iter().find(|s| s.kind == Kind::System)
+    } else {
+        prefer(&all, None)
+    }
+    .ok_or_else(|| anyhow::anyhow!("no such device"))?;
     let server = Server::start(Duration::ZERO)?;
-    let stream = Stream::start(source, &server, false)?;
+    let stream = Stream::start(source, &server, system && cfg!(target_os = "macos"))?;
 
-    let device = cpal::default_host()
-        .device_by_id(&source.id.parse()?)
-        .unwrap();
+    let host = cpal::default_host();
+    let device = if source.kind == Kind::System {
+        host.default_output_device()
+    } else {
+        host.device_by_id(&source.id.parse()?)
+    }
+    .unwrap();
     let config: cpal::StreamConfig = device.default_output_config()?.into();
     let (rate, channels) = (config.sample_rate as f32, config.channels as usize);
     let mut n = 0f32;

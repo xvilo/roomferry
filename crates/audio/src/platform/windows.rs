@@ -1,15 +1,20 @@
 //! Windows: WASAPI loopback capture. All sound can be captured without a virtual
 //! device; VB-CABLE can be added as one.
 
-pub(crate) use crate::capture_cpal::capture;
-pub use crate::capture_cpal::{Guard, default_output};
-use crate::{DriverInstall, Kind, Source, Support, capture_cpal, device::order};
+use crossbeam_channel::Sender;
+
+pub use crate::capture_cpal::default_output;
+use crate::{Capture, DriverInstall, Kind, Packet, Source, Support, capture_cpal, device::order};
+
+pub type Guard = cpal::Stream;
 
 /// The virtual device is a driver, so there is nothing to create here.
 pub struct VirtualDevice;
 
 impl VirtualDevice {
-    pub const SUPPORT: Support = Support::Optional;
+    pub fn support() -> Support {
+        Support::Optional
+    }
 
     pub fn create() -> anyhow::Result<Self> {
         Ok(Self)
@@ -51,6 +56,24 @@ pub fn install_driver() -> anyhow::Result<DriverInstall> {
         Some(4) => anyhow::bail!("the installer was not allowed to run"),
         code => anyhow::bail!("the installer failed ({code:?})"),
     }
+}
+
+/// Every real output can be muted while its sound is still captured.
+pub fn can_mute(kind: Kind) -> bool {
+    kind != Kind::Virtual
+}
+
+/// [`crate::Stream`] does the muting, which is separate from the capture here.
+pub(crate) fn capture(
+    source: &Source,
+    _mute_here: bool,
+    tx: Sender<Packet>,
+) -> anyhow::Result<Capture> {
+    let (failed, stream) = capture_cpal::capture(source, tx)?;
+    Ok(Capture {
+        failed,
+        _guard: stream,
+    })
 }
 
 /// Playback devices whose output can be captured, most useful first.

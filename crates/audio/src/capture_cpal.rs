@@ -12,14 +12,19 @@ use cpal::{
 };
 use crossbeam_channel::Sender;
 
-use crate::{Capture, Packet, Source, device::kind_of};
-
-pub type Guard = cpal::Stream;
+use crate::{Packet, Source, device::kind_of};
 
 /// Id of the output the system plays to.
 pub fn default_output() -> Option<String> {
     let device = cpal::default_host().default_output_device()?;
     Some(device.id().ok()?.to_string())
+}
+
+/// Whether the system lists a device with this id.
+#[cfg(target_os = "macos")]
+pub fn exists(id: &str) -> bool {
+    id.parse()
+        .is_ok_and(|id| cpal::default_host().device_by_id(&id).is_some())
 }
 
 /// Playback devices whose output can be captured, in the order the system lists them.
@@ -37,8 +42,12 @@ pub fn outputs() -> anyhow::Result<Vec<Source>> {
         .collect())
 }
 
+/// Runs until the returned stream is dropped. The flag is set when it fails before that.
 /// `source` is a concrete device; [`crate::Stream`] resolves [`crate::Kind::System`].
-pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Capture> {
+pub fn capture(
+    source: &Source,
+    tx: Sender<Packet>,
+) -> anyhow::Result<(Arc<AtomicBool>, cpal::Stream)> {
     let device = cpal::default_host()
         .device_by_id(&source.id.parse().context("bad device id")?)
         .with_context(|| format!("{} is not available", source.name))?;
@@ -89,8 +98,5 @@ pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Cap
     }
     .with_context(|| format!("could not capture {}", source.name))?;
     stream.play()?;
-    Ok(Capture {
-        failed,
-        _guard: stream,
-    })
+    Ok((failed, stream))
 }

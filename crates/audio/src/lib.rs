@@ -17,10 +17,11 @@ pub use device::{DriverInstall, Kind, Source, Support, prefer, setup_url};
 pub use server::Server;
 pub use stream::Stream;
 
-pub use platform::{VirtualDevice, default_output, install_driver, route_system_audio, sources};
-
-/// Whether this computer can be silenced while its sound is still captured.
-pub const CAN_MUTE: bool = cfg!(windows);
+/// [`can_mute`] tells whether this computer can be silenced while its sound is still
+/// captured from a source of that kind.
+pub use platform::{
+    VirtualDevice, can_mute, default_output, install_driver, route_system_audio, sources,
+};
 
 /// Undo a mute that an earlier run could not, because it was killed.
 pub fn recover_mute() {

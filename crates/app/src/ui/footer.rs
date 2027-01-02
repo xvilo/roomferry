@@ -1,7 +1,7 @@
 //! The bottom of the pop-up: the audio device and the start button.
 
 use gpui::{Context, IntoElement, div, prelude::*, px, relative};
-use roomferry_audio::{CAN_MUTE, Kind, Source, Support, VirtualDevice};
+use roomferry_audio::{Kind, Source, Support, VirtualDevice, can_mute};
 
 use super::{
     Popup,
@@ -18,8 +18,8 @@ impl Popup {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let needs_driver =
-            !state.has_virtual_device() && VirtualDevice::SUPPORT == Support::NeedsDriver;
-        let can_mute = CAN_MUTE && state.source.is_some() && !state.source_is(Kind::Virtual);
+            !state.has_virtual_device() && VirtualDevice::support() == Support::NeedsDriver;
+        let can_mute = state.source.as_ref().is_some_and(|s| can_mute(s.kind));
         div()
             .p_3()
             .flex()
@@ -110,7 +110,12 @@ impl Popup {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let can_install =
-            !state.has_virtual_device() && VirtualDevice::SUPPORT == Support::Optional;
+            !state.has_virtual_device() && VirtualDevice::support() == Support::Optional;
+        let install = if cfg!(windows) {
+            "Install VB-Cable virtual device…"
+        } else {
+            "Install RoomFerry virtual device…"
+        };
         let sources: Vec<_> = state
             .sources
             .iter()
@@ -142,7 +147,7 @@ impl Popup {
                         this.send(Command::InstallDriver);
                         cx.notify();
                     }))
-                    .child("Install VB-Cable virtual device…")
+                    .child(install)
             }))
     }
 
@@ -177,7 +182,7 @@ impl Popup {
                     .truncate()
                     .child(source.name.clone()),
             )
-            .when(source.kind == Kind::Output && !CAN_MUTE, |d| {
+            .when(source.kind == Kind::Output && !can_mute(source.kind), |d| {
                 d.child(
                     div()
                         .text_xs()

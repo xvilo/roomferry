@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context, bail};
 use crossbeam_channel::Sender;
 
-use crate::{Capture, DriverInstall, Packet, RATE, Source, Support, device::pulse_sinks};
+use crate::{Capture, DriverInstall, Kind, Packet, RATE, Source, Support, device::pulse_sinks};
 
 const SINK: &str = "roomferry";
 const MISSING: &str = "pactl not found; install pulseaudio-utils";
@@ -49,7 +49,9 @@ pub struct VirtualDevice {
 }
 
 impl VirtualDevice {
-    pub const SUPPORT: Support = Support::BuiltIn;
+    pub fn support() -> Support {
+        Support::BuiltIn
+    }
 
     pub fn create() -> anyhow::Result<Self> {
         let sink_name = format!("sink_name={SINK}");
@@ -107,7 +109,16 @@ pub fn route_system_audio(source: &Source) -> anyhow::Result<()> {
     pactl(&["set-default-sink", &source.id]).map(drop)
 }
 
-pub(crate) fn capture(source: &Source, tx: Sender<Packet>) -> anyhow::Result<Capture> {
+/// Muting a sink silences its monitor too.
+pub fn can_mute(_kind: Kind) -> bool {
+    false
+}
+
+pub(crate) fn capture(
+    source: &Source,
+    _mute_here: bool,
+    tx: Sender<Packet>,
+) -> anyhow::Result<Capture> {
     let mut child = Command::new("parec")
         .args([
             "--format=s16le",
