@@ -20,6 +20,7 @@ use roomferry_sonos::{CloudBackend, LocalBackend, PendingLogin};
 pub use self::state::{Command, Connection, Login, Snapshot, Streaming, Tone, Update, Via};
 use self::streaming::Live;
 use crate::{
+    autostart,
     config::{self, Config, secrets},
     login::CallbackListener,
     update::Ready,
@@ -111,6 +112,7 @@ impl Worker {
         });
         state.mute_here = config.mute_here;
         state.auto_update = config.auto_update;
+        state.start_at_login = autostart::enabled();
         Self {
             commands,
             shared,
@@ -207,6 +209,7 @@ impl Worker {
             Command::DismissNotice => self.dismiss_notice(),
             Command::PopupOpen(open) => self.popup_opened(open),
             Command::ToggleAutoUpdate => self.toggle_auto_update(),
+            Command::SetStartAtLogin(on) => self.set_start_at_login(on),
             Command::CheckForUpdate => self.ask_for_update(),
             Command::UpdateChecked(result) => self.update_checked(result),
             Command::InstallUpdate => self.install_update(true),
@@ -223,6 +226,12 @@ impl Worker {
     fn remember(&mut self, change: impl Fn(&mut Config)) {
         change(&mut self.config);
         Config::update(&self.settings, change);
+    }
+
+    fn set_start_at_login(&mut self, on: bool) -> Handled {
+        autostart::set(on).map_err(|e| format!("Could not change starting at sign-in: {e}"))?;
+        self.state.start_at_login = on;
+        Ok(())
     }
 
     fn refresh(&mut self) -> Handled {

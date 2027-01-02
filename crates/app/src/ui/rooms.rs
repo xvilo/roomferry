@@ -264,7 +264,12 @@ impl Popup {
             .border_color(theme.border)
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
             .child(div().text_xs().text_color(theme.muted).child(detail))
-            .child(self.login_actions(state, theme, cx))
+            .child(
+                self.login_actions(state, theme, cx).child(
+                    button("retry", "Try again", false, theme)
+                        .on_click(cx.listener(|this, _, _, _| this.send(Command::Refresh))),
+                ),
+            )
             .into_any_element()
     }
 
@@ -273,21 +278,17 @@ impl Popup {
         state: &Snapshot,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Div {
         let row = div().pt_1().flex().flex_wrap().gap_2();
-        let retry = button("retry", "Try again", false, theme)
-            .on_click(cx.listener(|this, _, _, _| this.send(Command::Refresh)));
         match state.login {
-            Login::SignedIn => row.child(retry).child(
+            Login::SignedIn => row.child(
                 button("sign-out", "Sign out", false, theme)
                     .on_click(cx.listener(|this, _, _, _| this.send(Command::SignOut))),
             ),
-            Login::SignedOut => row
-                .child(
-                    button("sign-in", "Sign in", true, theme)
-                        .on_click(cx.listener(|this, _, _, _| this.send(Command::SignIn))),
-                )
-                .child(retry),
+            Login::SignedOut => row.child(
+                button("sign-in", "Sign in", true, theme)
+                    .on_click(cx.listener(|this, _, _, _| this.send(Command::SignIn))),
+            ),
             Login::WaitingForBrowser => row
                 .child(div().w_full().text_xs().text_color(theme.muted).child(
                     "Finish in your browser. If nothing happens here, copy the address of the final page and paste it.",

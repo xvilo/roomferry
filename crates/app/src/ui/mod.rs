@@ -3,6 +3,7 @@
 mod footer;
 mod header;
 mod rooms;
+mod settings;
 mod slider;
 mod theme;
 mod widgets;
@@ -15,13 +16,12 @@ use gpui::{
     div, prelude::*,
 };
 
-use crate::engine::{Command, Engine, Login, Snapshot};
+use crate::engine::{Command, Engine, Snapshot};
 
 #[cfg(windows)]
 use self::window::{settle_on_primary, win32_handle};
 use self::{
     theme::Theme,
-    widgets::button,
     window::{window_kinds, window_options},
 };
 
@@ -71,6 +71,7 @@ struct Popup {
     choosing_source: bool,
     /// Group and volume while the slider is held.
     dragging: Option<(String, u8)>,
+    settings: bool,
 }
 impl Popup {
     fn new(
@@ -102,6 +103,7 @@ impl Popup {
             expanded: None,
             choosing_source: false,
             dragging: None,
+            settings: false,
         }
     }
 
@@ -126,7 +128,6 @@ impl Render for Popup {
                 })
                 .collect()
         };
-        let signed_in = state.login == Login::SignedIn && !state.groups.is_empty();
         div()
             .size_full()
             .flex()
@@ -136,30 +137,29 @@ impl Render for Popup {
             .border_color(theme.border)
             .text_color(theme.text)
             .font_family(".SystemUIFont")
-            .child(self.header(&state, &theme))
+            .child(self.header(&state, &theme, cx))
             .when_some(state.notice.as_ref(), |d, notice| {
                 d.child(self.notice(notice, &theme, cx))
             })
             .children(self.update_row(&state.update, &theme, cx))
-            .child(
-                div()
-                    .id("groups")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_3()
-                    .pb_3()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(cards)
-                    .when(signed_in, |d| {
-                        d.child(
-                            button("sign-out", "Sign out of Sonos", false, &theme)
-                                .on_click(cx.listener(|this, _, _, _| this.send(Command::SignOut))),
-                        )
-                    }),
-            )
-            .child(self.footer(&state, &theme, cx))
+            .when(self.settings, |d| {
+                d.child(self.settings_page(&state, &theme, cx))
+            })
+            .when(!self.settings, |d| {
+                d.child(
+                    div()
+                        .id("groups")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_3()
+                        .pb_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(cards),
+                )
+                .child(self.footer(&state, &theme, cx))
+            })
     }
 }

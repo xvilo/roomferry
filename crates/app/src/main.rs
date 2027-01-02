@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod autostart;
 mod config;
 mod engine;
 mod login;
@@ -11,6 +12,7 @@ mod update;
 
 use std::{
     cell::RefCell,
+    io::IsTerminal,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -28,11 +30,31 @@ struct Shell {
     anchor: Box<dyn Fn() -> Option<gpui::Pixels>>,
 }
 
+/// Next to the settings file. Starts over once it is large.
+fn log_file() -> Option<std::fs::File> {
+    let path = config::path().with_file_name("roomferry.log");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let large = std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000);
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(!large)
+        .write(true)
+        .truncate(large)
+        .open(path)
+        .ok()
+}
+
 fn main() {
-    env_logger::Builder::from_env(
+    let mut logger = env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("warn,roomferry=info"),
-    )
-    .init();
+    );
+    // Started from the desktop there is no terminal to read the log in.
+    if !std::io::stderr().is_terminal()
+        && let Some(file) = log_file()
+    {
+        logger.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    logger.init();
     // The installer uses this before it replaces or removes the exe.
     if std::env::args().any(|a| a == "--quit") {
         single_instance::quit_running();

@@ -94,10 +94,11 @@ pub mod secrets {
     use super::Tokens;
 
     fn entry() -> keyring::Result<keyring::Entry> {
-        // The engine tests load and clear the login, which must never be the one of
-        // the person running them.
-        #[cfg(test)]
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        // The engine tests and test copies load and clear the login, which must never
+        // be the one of the person running them.
+        if cfg!(test) || std::env::var_os("ROOMFERRY_NO_KEYCHAIN").is_some() {
+            keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        }
         keyring::Entry::new("RoomFerry", "sonos-refresh-token")
     }
 

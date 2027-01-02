@@ -13,7 +13,12 @@ use crate::{
 };
 
 impl Popup {
-    pub(super) fn header(&self, state: &Snapshot, theme: &Theme) -> impl IntoElement {
+    pub(super) fn header(
+        &self,
+        state: &Snapshot,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (tone, status) = state.status();
         let color = match tone {
             Tone::Good => theme.live,
@@ -25,7 +30,7 @@ impl Popup {
             .py_3()
             .flex()
             .items_center()
-            .justify_between()
+            .gap_1()
             .child(
                 div()
                     .flex()
@@ -46,6 +51,18 @@ impl Popup {
                             .child(div().size(px(7.)).rounded_full().bg(color))
                             .child(status),
                     ),
+            )
+            .child(div().flex_1())
+            .child(
+                icon_button(
+                    "settings",
+                    if self.settings { "close" } else { "settings" },
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings = !this.settings;
+                    cx.notify();
+                })),
             )
             .child(icon_button("quit", "power", theme).on_click({
                 let engine = self.engine.clone();
