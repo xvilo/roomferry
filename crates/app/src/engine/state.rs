@@ -47,6 +47,7 @@ pub enum Command {
     DismissNotice,
     PopupOpen(bool),
     ToggleAutoUpdate,
+    SetStartAtLogin(bool),
     CheckForUpdate,
     UpdateChecked(Result<Option<Ready>, String>),
     InstallUpdate,
@@ -117,6 +118,7 @@ pub struct Snapshot {
     pub notice: Option<String>,
     pub update: Update,
     pub auto_update: bool,
+    pub start_at_login: bool,
     /// Set once when a page should be opened in the browser.
     pub open_url: Option<String>,
 }

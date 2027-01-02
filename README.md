@@ -75,7 +75,8 @@ you haven't used RoomFerry for a minute and nothing is streaming. **Restart to u
 the pop-up does it right away. On macOS it also checks that the new app is signed by
 RoomFerry's developer.
 
-Right-click the tray icon to check now or to turn off **Update automatically**. Copies that
+Right-click the tray icon, or open the settings page, to check now or to turn off
+**Update automatically**. Copies that
 you built yourself don't update. On Linux the update replaces the files in the folder you
 unpacked, so you need to be allowed to write there. The macOS and Linux versions up to
 0.2.1 can't update themselves: download the next release once.
@@ -131,14 +132,20 @@ cargo run -p roomferry-audio --example loopback
 
 ## Command line
 
-`--background` starts with only the tray icon, as the installer's sign-in option does.
+`--background` starts with only the tray icon, as the installer's sign-in option and the
+**Start when I sign in to this computer** setting do.
 `--quit` closes the running copy, after stopping playback and unmuting the computer.
 
 ## Settings
 
-`roomferry/config.json` in the user configuration folder. `players` lists speaker
-addresses for networks that block discovery. `buffer_ms` adds buffering if playback
-stutters. `auto_update` turns automatic updates on or off. `sonos` is only needed to
+The button next to the power button in the pop-up opens the settings page. It has the
+Sonos sign-in, the audio driver, starting when you sign in to the computer, the version
+and updates, and a button that opens the settings folder. That folder holds the settings
+file and `roomferry.log`, which is useful when you report a problem.
+
+The settings file is `roomferry/config.json` in the user configuration folder. `players`
+lists speaker addresses for networks that block discovery. `buffer_ms` adds buffering if
+playback stutters. `auto_update` turns automatic updates on or off. `sonos` is only needed to
 [sign in with your own Sonos developer credentials](docs/sonos-login.md).
 
 ## Licence

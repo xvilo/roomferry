@@ -12,7 +12,7 @@ macro_rules! icons {
 }
 
 icons!(
-    "check", "chevron", "close", "group", "mute", "power", "volume"
+    "check", "chevron", "close", "group", "mute", "power", "settings", "volume"
 );
 
 impl AssetSource for Assets {
