@@ -22,3 +22,13 @@ jobs:
       - run: cargo test --workspace
       - if: runner.os == 'macOS'
         run: scripts/macos/bundle.sh
+      - if: runner.os == 'macOS'
+        name: Check that the app starts without Core Audio's newest functions
+        run: nm -m dist/RoomFerry.app/Contents/MacOS/roomferry | grep AudioHardwareCreateProcessTap | grep weak
+      # The Mac App Store version.
+      - if: runner.os == 'macOS'
+        run: cargo clippy -p roomferry -p roomferry-audio --features roomferry/app-store --all-targets -- -D warnings
+      - if: runner.os == 'macOS'
+        run: cargo test -p roomferry -p roomferry-audio --features roomferry/app-store
+      - if: runner.os == 'macOS'
+        run: STORE=1 scripts/macos/bundle.sh && scripts/macos/check-store.sh

@@ -19,7 +19,7 @@ pub struct Source {
 /// How this OS provides a virtual audio device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
-    /// The app creates it on demand.
+    /// The app creates it on demand, or needs none.
     BuiltIn,
     /// Not needed: all sound can be captured without one. A driver can be added.
     Optional,
@@ -54,6 +54,7 @@ fn position(list: &[&str], name: &str) -> Option<usize> {
     list.iter().position(|v| name.contains(v))
 }
 
+#[cfg_attr(feature = "app-store", allow(dead_code))]
 pub(crate) fn kind_of(name: &str) -> Kind {
     if position(ROUTING, name)
         .or(position(INCIDENTAL, name))

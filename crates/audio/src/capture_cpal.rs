@@ -12,7 +12,9 @@ use cpal::{
 };
 use crossbeam_channel::Sender;
 
-use crate::{Packet, Source, device::kind_of};
+#[cfg(not(feature = "app-store"))]
+use crate::device::kind_of;
+use crate::{Packet, Source};
 
 /// Id of the output the system plays to.
 pub fn default_output() -> Option<String> {
@@ -28,6 +30,7 @@ pub fn exists(id: &str) -> bool {
 }
 
 /// Playback devices whose output can be captured, in the order the system lists them.
+#[cfg(not(feature = "app-store"))]
 pub fn outputs() -> anyhow::Result<Vec<Source>> {
     let devices = cpal::default_host().output_devices()?;
     Ok(devices

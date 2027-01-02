@@ -44,6 +44,10 @@ gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 
+[features]
+# The Mac App Store version: no updater and no driver, which the store doesn't allow.
+app-store = ["roomferry-audio/app-store"]
+
 [dev-dependencies]
 roomferry-sonos = { path = "../sonos", features = ["mock"] }
 

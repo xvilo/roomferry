@@ -27,6 +27,10 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
 ] }
 
+[features]
+# macOS only: leaves out everything about drivers.
+app-store = []
+
 [dev-dependencies]
 env_logger = "0.11"
 

@@ -5,6 +5,7 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod version;
 #[cfg(windows)]
 mod windows;
 
@@ -15,8 +16,9 @@ use self::macos as platform;
 #[cfg(windows)]
 use self::windows as platform;
 
+pub use self::version::Version;
+
 use std::{
-    fmt,
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Duration,
@@ -29,26 +31,6 @@ use sha2::{Digest, Sha256};
 /// GitHub answers with the newest published release: never a draft, a pre-release or a bare tag.
 const LATEST: &str = "https://api.github.com/repos/xvilo/roomferry/releases/latest";
 const MAX_SIZE: u64 = 200 * 1024 * 1024;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(u32, u32, u32);
-
-impl Version {
-    pub fn current() -> Self {
-        Self::parse(env!("CARGO_PKG_VERSION")).expect("the version in Cargo.toml is x.y.z")
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        let mut parts = text.split('.').map(|p| p.parse().ok());
-        let version = Self(parts.next()??, parts.next()??, parts.next()??);
-        parts.next().is_none().then_some(version)
-    }
-}
-
-impl fmt::Display for Version {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
-    }
-}
 
 #[derive(Deserialize)]
 struct Release {

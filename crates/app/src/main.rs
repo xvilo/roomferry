@@ -7,7 +7,11 @@ mod login;
 mod single_instance;
 mod tray;
 mod ui;
+#[cfg_attr(feature = "app-store", path = "update/store.rs")]
 mod update;
+
+#[cfg(all(feature = "app-store", not(target_os = "macos")))]
+compile_error!("the app-store feature is for macOS only");
 
 use std::{
     cell::RefCell,

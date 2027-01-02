@@ -164,6 +164,9 @@ jobs:
           sleep 5
           system_profiler SPAudioDataType
           cargo run --release --locked -p roomferry-audio --example loopback
+      - name: Capture this computer's sound without the driver
+        timeout-minutes: 5
+        run: cargo run --release --locked -p roomferry-audio --example loopback -- --system
       - name: Open the app
         timeout-minutes: 3
         run: |
@@ -181,6 +184,42 @@ jobs:
         if: always()
         with:
           name: check-macos
+          path: dist/check
+
+  # The Mac App Store version, signed for testing only. Try it from the artifact.
+  macos-store:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    env:
+      TARGETS: aarch64-apple-darwin x86_64-apple-darwin
+      STORE: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup target add $TARGETS
+      - run: cargo test -p roomferry -p roomferry-audio --features roomferry/app-store --locked
+      - run: scripts/macos/bundle.sh
+        timeout-minutes: 30
+      - run: scripts/macos/check-store.sh
+      - name: Open the app in its sandbox
+        timeout-minutes: 3
+        run: |
+          mkdir -p dist/check
+          RUST_LOG=info dist/store/RoomFerry.app/Contents/MacOS/roomferry > dist/check/log.txt 2>&1 &
+          app=$!
+          sleep 12
+          screencapture -x dist/check/screen.png || true
+          cat dist/check/log.txt
+          kill -0 $app
+          ls ~/Library/Containers/app.roomferry.desktop
+          kill $app
+      # Keeps the signature and the executable bit, which an artifact of loose files loses.
+      - run: ditto -c -k --keepParent dist/store/RoomFerry.app dist/check/RoomFerry-store-test.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: check-macos-store
           path: dist/check
 
   linux:
