@@ -143,6 +143,8 @@ Sonos sign-in, the audio driver, starting when you sign in to the computer, the 
 and updates, and a button that opens the settings folder. That folder holds the settings
 file and `roomferry.log`, which is useful when you report a problem.
 
+![The pop-up with the settings button, and the settings page with the Sonos account, audio, starting, updates and help](docs/settings.png)
+
 The settings file is `roomferry/config.json` in the user configuration folder. `players`
 lists speaker addresses for networks that block discovery. `buffer_ms` adds buffering if
 playback stutters. `auto_update` turns automatic updates on or off. `sonos` is only needed to
